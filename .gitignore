@@ -1,0 +1,36 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+
+# Virtual environment
+venv/
+env/
+ENV/
+.venv/
+
+# Logs and debug
+*.log
+*.out
+*.err
+
+# VSCode settings
+.vscode/
+
+# # Images, predictions, and temporary outputs
+# outputs/
+# *.png
+# *.jpg
+# *.jpeg
+# *.bmp
+
+# Matplotlib figures cache
+figures/
+*.pdf
+
+# Temporary files
+*.tmp
+*.swp
+.DS_Store
+Thumbs.db

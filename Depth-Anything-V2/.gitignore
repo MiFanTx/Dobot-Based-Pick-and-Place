@@ -1,0 +1,11 @@
+# PyTorch checkpoints and weights
+checkpoints/
+*.pth
+*.pt
+
+# # Images, predictions, and temporary outputs
+# outputs/
+# *.png
+# *.jpg
+# *.jpeg
+# *.bmp

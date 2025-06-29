@@ -4,7 +4,7 @@ import numpy as np
 px, py = 0, 0
 
 # Load the image
-image = cv2.imread("test_images/200 0 -80 1048 387.jpg")
+image = cv2.imread("200 0 -80 1048 387.jpg")
 hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
 
 # Define the pink color range in HSV

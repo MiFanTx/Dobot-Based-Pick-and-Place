@@ -2,12 +2,14 @@
 # reference: https://github.com/SERLatBTH/StarterGuide-Dobot-Magician-with-Python
 
 
-# import sys
-# sys.path.insert(1,'./DLL')
+import sys
 import time
 from ctypes import cdll
 
 import DobotDllType as dType
+from pynput import keyboard
+
+# sys.path.insert(1,'./DLL')
 
 
 class DoBotController:
@@ -20,9 +22,15 @@ class DoBotController:
         self.suction = False
         self.picking = False
         self.connected = False
+        self.last_idx = 0
         self.dobotConnect()
+        listener = keyboard.GlobalHotKeys({
+            '<ctrl>+<alt>+s': self.emergency_stop
+        })
+        listener.start()
 
     def __del__(self):
+        print("del disconnect")
         self.dobotDisconnect()
     
     # Connect to Dobot and set parameters
@@ -67,9 +75,19 @@ class DoBotController:
     # Toggle suction cup
     def suctionToggle(self):
         if(self.suction):
+            self.suction = False
             return dType.SetEndEffectorSuctionCup(self.api, enableCtrl = True, on = False, isQueued = 1)
         else:
+            self.suction = True
             return dType.SetEndEffectorSuctionCup(self.api, enableCtrl = True, on = True, isQueued = 1)
+
+    # def suctionOff(self):
+    #     dType.SetQueuedCmdClear(self.api)
+    #     dType.SetEndEffectorSuctionCup(self.api, enableCtrl=True, on = False, isQueued=1)
+    #     dType.SetQueuedCmdStartExec(self.api)
+    #     time.sleep(2)
+    #     dType.SetQueuedCmdStopExec(self.api)
+    #     return print("suction off manually")
 
     def pickToggle(self):
         return
@@ -82,37 +100,42 @@ class DoBotController:
     def moveLinear(self, x, y, z, r):
         return dType.SetPTPCmd(self.api, dType.PTPMode.PTPMOVLXYZMode, x,  y, z, r, isQueued = 1)
 
-    def queueState(self):
-        dType.GetQueuedCmdCurrentIndex(self.api)
+    # Return true if task is still running
+    def taskStatus(self):
+        print(f"last index:{self.last_idx}, current index:{dType.GetQueuedCmdCurrentIndex(self.api)[0]}")
+        return dType.GetQueuedCmdCurrentIndex(self.api)[0] < self.last_idx
 
     def pickAndPlace(self, objectX, objectY, objectZ, targetX, targetY, targetZ):
         print("Start pick and place")
         dType.SetQueuedCmdClear(self.api)
         # dType.SetQueuedCmdStartDownload(self.api, totalLoop=1, linePerLoop=5)
+
         last_idx = self.moveJump(objectX, objectY, objectZ, 0)[0]
         last_idx = self.suctionToggle()[0]
-        print(self.suction)
         last_idx = self.moveJump(targetX, targetY, targetZ, 0)[0]
         last_idx = self.suctionToggle()[0]
-        print(self.suction)
-        last_idx = self.moveHome()[0]
+        # last_idx = self.moveHome()[0]
+
+        self.last_idx = last_idx
         # dType.SetQueuedCmdStopDownload(self. api)
         dType.SetQueuedCmdStartExec(self.api)
-        while dType.GetQueuedCmdCurrentIndex(self.api)[0] < last_idx:
-            print("unfinished, waiting")
-            time.sleep(0.01)
+        while self.taskStatus():
+            time.sleep(0.05)
         dType.SetQueuedCmdStopExec(self.api)
         print("motion finished")
-        return
+        self.last_idx = last_idx
+        return last_idx
 
 
-        #Emergency STOP required
-
-
-
-
-
-
-
-
+    #Emergency STOP required
+    def emergency_stop(self):
+        print("⚠️ Controller forcing stop")
+        # Force stop the queued execution
+        dType.SetQueuedCmdForceStopExec(self.api)
+        # Then disconnect safely
+        try:
+            dType.DisconnectDobot(self.api)
+            print("emergency stop disconnect")
+        except:
+            pass
 

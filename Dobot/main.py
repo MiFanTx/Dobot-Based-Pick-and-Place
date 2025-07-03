@@ -14,9 +14,6 @@ def main():
     # ctrl.suctionOff()
 
     last_idx = ctrl.pickAndPlace(objectX, objectY, objectZ, targetX, targetY, targetZ)
-    # while ctrl.taskStatus(): # if task unfinished
-    #     print("unfinished, waiting")
-    #     time.sleep(0.05)
     ctrl.dobotDisconnect()
     return
 

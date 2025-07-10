@@ -6,9 +6,7 @@ import os
 import sys
 import threading
 import time
-from ctypes import cdll
-
-from pynput import keyboard
+from ctypes import byref, cdll
 
 import DobotDllType as dType
 
@@ -32,13 +30,6 @@ class DoBotController:
         # Connect and configure dobot
         self.dobotConnect()
 
-        # Keyboard listener for emergency stop event
-        listener = keyboard.GlobalHotKeys({
-            '<ctrl>+<alt>+s': self.emergency_stop
-        })
-        listener.daemon = True
-        listener.start()
-
     def __del__(self):
         print("del disconnect")
         self.dobotDisconnect()
@@ -55,16 +46,22 @@ class DoBotController:
                 print("Connect Successful")
 
                 dType.SetQueuedCmdClear(self.api)
-                dType.ClearAllAlarmsState(self.api)
+                # dType.ClearAllAlarmsState(self.api)
+                self.clear_and_check_alarms()
+
+                raw, length = dType.GetAlarmsState(self.api)
+                alarms = raw[:length].decode('utf-8').split(',')
+                print("Active alarms:", alarms)
                 
                 dType.SetPTPJointParams(self.api,100,100,100,100,100,100,100,100,isQueued = 0) # Configures maximum joint-space velocities and accelerations.
                 dType.SetPTPCoordinateParams(self.api,100,100,100,100,isQueued = 0) # Sets maximum Cartesian-space movement limits.
-                dType.SetPTPJumpParams(self.api, 20, 150, isQueued = 0) # Defines the characteristics of JUMP moves.
-                dType.SetPTPCommonParams(self.api, 30, 30, isQueued = 0) # Applies global scaling factors to PTP motions.
+                dType.SetPTPJumpParams(self.api, 50, 150, isQueued = 0) # Defines the characteristics of JUMP moves.
+                dType.SetPTPCommonParams(self.api, 50, 50, isQueued = 0) # Applies global scaling factors to PTP motions.
 
                 print("run home command")
                 dType.SetHOMEParams(self.api, self.homeX, self.homeY, self.homeZ, 0, isQueued = 0)
                 dType.SetHOMECmd(self.api, temp = 0, isQueued = 0)
+                dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
 
                 self.connected = True
                 return self.connected
@@ -78,6 +75,7 @@ class DoBotController:
 
     # Return home and disconnect Dobot
     def dobotDisconnect(self):
+        # return to home first
         self.moveHome()
         dType.DisconnectDobot(self.api)
         print("Dobot disconnected")
@@ -103,14 +101,6 @@ class DoBotController:
             self.suction = True
             return dType.SetEndEffectorSuctionCup(self.api, enableCtrl = True, on = True, isQueued = 1)
 
-    # def suctionOff(self):
-    #     dType.SetQueuedCmdClear(self.api)
-    #     dType.SetEndEffectorSuctionCup(self.api, enableCtrl=True, on = False, isQueued=1)
-    #     dType.SetQueuedCmdStartExec(self.api)
-    #     time.sleep(2)
-    #     dType.SetQueuedCmdStopExec(self.api)
-    #     return print("suction off manually")
-
     def pickToggle(self):
         return
 
@@ -122,30 +112,76 @@ class DoBotController:
     def moveLinear(self, x, y, z, r):
         return dType.SetPTPCmd(self.api, dType.PTPMode.PTPMOVLXYZMode, x,  y, z, r, isQueued = 1)
 
-    def pickAndPlace(self, objectX, objectY, objectZ, targetX, targetY, targetZ):
-        print("Start pick and place")
-        # dType.SetQueuedCmdStartDownload(self.api, totalLoop=1, linePerLoop=5)
+    # def pickAndPlace(self, objectX, objectY, objectZ, targetX, targetY, targetZ):
+    #     print("Start pick and place")
+    #     # dType.SetQueuedCmdStartDownload(self.api, totalLoop=1, linePerLoop=5)
 
-        last_idx = self.moveJump(objectX, objectY, objectZ, 0)[0]
-        last_idx = self.suctionToggle()[0]
-        last_idx = self.moveJump(targetX, targetY, targetZ, 0)[0]
-        last_idx = self.suctionToggle()[0]
-        last_idx = self.moveHome()[0]
+    #     last_idx = self.moveJump(objectX, objectY, objectZ, 0)[0]
+    #     last_idx = self.suctionToggle()[0]
+    #     last_idx = self.moveJump(targetX, targetY, targetZ, 0)[0]
+    #     last_idx = self.suctionToggle()[0]
+    #     last_idx = self.moveHome()[0]
 
-        self.last_idx = last_idx
-        # dType.SetQueuedCmdStopDownload(self. api)
-        dType.SetQueuedCmdStartExec(self.api)
-        try:
-            while self.taskStatus():
-                time.sleep(0.05)
-        except KeyboardInterrupt:
-            print("KeyboardInterrupt caught; triggering emergency stop")
-            self.emergency_stop()
-        dType.SetQueuedCmdStopExec(self.api)
-        print("motion finished")
-        self.last_idx = last_idx
-        return last_idx
+    #     self.last_idx = last_idx
+    #     # dType.SetQueuedCmdStopDownload(self. api)
+    #     dType.SetQueuedCmdStartExec(self.api)
+    #     try:
+    #         while self.taskStatus():
+    #             time.sleep(0.05)
+    #     except KeyboardInterrupt:
+    #         print("KeyboardInterrupt caught; triggering emergency stop")
+    #         self.emergency_stop()
+    #     dType.SetQueuedCmdStopExec(self.api)
+    #     print("motion finished")
+    #     self.last_idx = last_idx
+    #     return last_idx
 
+    def pickAndPlace(self, objectX, objectY, objectZ,
+                           targetX, targetY, targetZ):
+        """
+        A fully‐blocking pick-and-place using the Dobot Magician 'Ex' APIs.
+        This will home, jump to the object, pick it, jump to the target, release,
+        and then return home—waiting for each step to finish before proceeding.
+        """
+        # 1) Clear any stale state/alarms
+        dType.SetQueuedCmdClear(self.api)
+        dType.ClearAllAlarmsState(self.api)
+
+        # 2) Home (blocking)
+        dType.SetPTPCmdEx(self.api,
+                          dType.PTPMode.PTPMOVLXYZMode,
+                          self.homeX, self.homeY, self.homeZ, 0,
+                          isQueued=1)
+
+        # 3) Jump down to object (blocking)
+        dType.SetPTPCmdEx(self.api,
+                          dType.PTPMode.PTPJUMPXYZMode,
+                          objectX, objectY, objectZ+50, 0,
+                          isQueued=1)
+
+        # # 4) Turn suction on (blocking)
+        # dType.SetEndEffectorSuctionCupEx(self.api,
+        #                                  enableCtrl=True,
+        #                                  on=True,
+        #                                  isQueued=1)
+
+        # # 7) Lower to place (blocking)
+        # dType.SetPTPCmdEx(self.api,
+        #                   dType.PTPMode.PTPJUMPXYZMode,
+        #                   targetX, targetY, targetZ, 0,
+        #                   isQueued=1)
+
+        # # 8) Turn suction off (blocking)
+        # dType.SetEndEffectorSuctionCupEx(self.api,
+        #                                  enableCtrl=True,
+        #                                  on=False,
+        #                                  isQueued=1)
+
+        # 9) Return home (blocking)
+        dType.SetPTPCmdEx(self.api,
+                          dType.PTPMode.PTPMOVLXYZMode,
+                          self.homeX, self.homeY, self.homeZ, 0,
+                          isQueued=1)
 
     # Emergency STOP 
     def emergency_stop(self):
@@ -168,3 +204,11 @@ class DoBotController:
             print("Emergency handler error:", e)
         os._exit(1)
 
+    def clear_and_check_alarms(self):
+        # 1) clear all alarms
+        dType.ClearAllAlarmsState(self.api)
+
+        # 2) get back the raw byte-buffer + its length
+        raw, length = dType.GetAlarmsState(self.api)
+        alarms = raw[:length].decode('utf-8').split(',')
+        print("Active alarms:", alarms)

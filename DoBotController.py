@@ -14,16 +14,16 @@ import DobotDllType as dType
 
 
 class DoBotController:
-    def __init__(self, homeX, homeY, homeZ):
+    def __init__(self, homeX, homeY, homeZ, homeR):
         self.api = cdll.LoadLibrary("/usr/local/lib/libDobotDll.so")
         self.homeX = homeX
         self.homeY = homeY
         self.homeZ = homeZ
-        self.homeR = 0
+        self.homeR = homeR
         self.suction = False
         self.picking = False
         self.connected = False
-        self.last_idx = 0
+        # self.last_idx = 0
         self.stop_event = threading.Event()
         self._emergency_thread = None
 
@@ -59,7 +59,7 @@ class DoBotController:
                 dType.SetPTPCommonParams(self.api, 50, 50, isQueued = 0) # Applies global scaling factors to PTP motions.
 
                 print("run home command")
-                dType.SetHOMEParams(self.api, self.homeX, self.homeY, self.homeZ, 0, isQueued = 0)
+                dType.SetHOMEParams(self.api, self.homeX, self.homeY, self.homeZ, self.homeR, isQueued = 0)
                 dType.SetHOMECmd(self.api, temp = 0, isQueued = 0)
                 dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
 
@@ -83,37 +83,73 @@ class DoBotController:
             self.connected = False
             print("Dobot disconnected")
 
-    # Return true if task is still running
-    def taskStatus(self):
-        if self.stop_event.is_set():
-            return False
-        current_idx = dType.GetQueuedCmdCurrentIndex(self.api)[0]
-        print(f"last index:{self.last_idx}, current index:{current_idx}")
-        return current_idx < self.last_idx
+    # # Return true if task is still running
+    # def taskStatus(self):
+    #     if self.stop_event.is_set():
+    #         return False
+    #     current_idx = dType.GetQueuedCmdCurrentIndex(self.api)[0]
+    #     print(f"last index:{self.last_idx}, current index:{current_idx}")
+    #     return current_idx < self.last_idx
+
+    def get_current_pose(self):
+        # 1) Prepare a Pose struct
+        pose = dType.Pose()
+
+        # 2) Call GetPose to fill it (blocking for a few ms)
+        pose = dType.GetPose(self.api)
+        x, y, z      = pose[0], pose[1], pose[2]              # in mm
+        orientation = pose[3]                            # in degrees about the Z-axis
+        joints       = pose[4:]                # J1, J2, J3, J4
+
+        print(f"Position: ({x:.1f}, {y:.1f}, {z:.1f}) mm")
+        print(f"End-effector rotation (r): {orientation:.2f}°")
+        print(f"Joint angles: {joints}")
+
+        return pose
 
     # Move to home location
     def moveHome(self):
-        return self.moveLinear(self.homeX, self.homeY, self.homeZ, 0)
+        self.moveJump(self.homeX, self.homeY, self.homeZ, self.homeR)
+        print("moved to home")
 
     # Toggle suction cup
     def suctionToggle(self):
         if(self.suction):
             self.suction = False
-            return dType.SetEndEffectorSuctionCup(self.api, enableCtrl = True, on = False, isQueued = 1)
+            return dType.SetEndEffectorSuctionCupEx(self.api, enableCtrl = True, on = False, isQueued = 1)
         else:
             self.suction = True
-            return dType.SetEndEffectorSuctionCup(self.api, enableCtrl = True, on = True, isQueued = 1)
+            return dType.SetEndEffectorSuctionCupEx(self.api, enableCtrl = True, on = True, isQueued = 1)
 
-    def pickToggle(self):
-        return
+    def gripperClose(self):
+        # if (dType.GetEndEffectorGripper(self.api) == [1]):
+        #     print("Gripper already closed")
+        # else:
+        dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = True, isQueued = 1)
+        dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
+        if (dType.GetEndEffectorGripper(self.api) == [1]):
+            print("Gripper closed successfully")
+        else:
+            print("Failed to close gripper")
+
+    def gripperOpen(self):
+        # if (dType.GetEndEffectorGripper(self.api) == [0]):
+        #     print("Gripper already opened")
+        # else:
+        dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = False, isQueued = 1)
+        dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
+        if (dType.GetEndEffectorGripper(self.api) == [0]):
+            print("Gripper opened successfully")
+        else:
+            print("Failed to open gripper")
 
     # Jump move based on x, y, z and r
     def moveJump(self, x, y, z, r):
-        return dType.SetPTPCmd(self.api, dType.PTPMode.PTPJUMPXYZMode, x, y, z, r, isQueued = 1)
+        dType.SetPTPCmdEx(self.api, dType.PTPMode.PTPJUMPXYZMode, x, y, z, r, isQueued = 1)
 
     # Linear move based on x, y, z and r
     def moveLinear(self, x, y, z, r):
-        return dType.SetPTPCmd(self.api, dType.PTPMode.PTPMOVLXYZMode, x,  y, z, r, isQueued = 1)
+        dType.SetPTPCmdEx(self.api, dType.PTPMode.PTPMOVLXYZMode, x, y, z, r, isQueued = 1)
 
     # def pickAndPlace(self, objectX, objectY, objectZ, targetX, targetY, targetZ):
     #     print("Start pick and place")
@@ -139,8 +175,8 @@ class DoBotController:
     #     self.last_idx = last_idx
     #     return last_idx
 
-    def pickAndPlace(self, objectX, objectY, objectZ,
-                           targetX, targetY, targetZ):
+    def pickAndPlace(self, objectX, objectY, objectZ, objectR,
+                           targetX, targetY, targetZ, targetR):
         """
         A fully‐blocking pick-and-place using the Dobot Magician 'Ex' APIs.
         This will home, jump to the object, pick it, jump to the target, release,
@@ -151,41 +187,43 @@ class DoBotController:
         dType.ClearAllAlarmsState(self.api)
         try:
 
-            # 2) Home (blocking)
-            dType.SetPTPCmdEx(self.api,
-                            dType.PTPMode.PTPMOVLXYZMode,
-                            self.homeX, self.homeY, self.homeZ, 0,
-                            isQueued=1)
+            # # 2) Home (blocking)
+            # dType.SetPTPCmdEx(self.api,
+            #                 dType.PTPMode.PTPMOVLXYZMode,
+            #                 self.homeX, self.homeY, self.homeZ, 20,
+            #                 isQueued=1)
+            self.moveHome()
+            self.get_current_pose()
 
-            # 3) Jump down to object (blocking)
+            self.gripperOpen()
+            # print(dType.GetEndEffectorGripper(self.api))
+            # dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = False, isQueued = 1)
+            # dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=1)  # 2 s delay
+
+                        # 3) Jump down to object (blocking)
             dType.SetPTPCmdEx(self.api,
                             dType.PTPMode.PTPJUMPXYZMode,
-                            objectX, objectY, objectZ+25, 0,
+                            objectX, objectY, objectZ, objectR,
                             isQueued=1)
+            print("moved to object")
 
-            # # 4) Turn suction on (blocking)
-            # dType.SetEndEffectorSuctionCupEx(self.api,
-            #                                  enableCtrl=True,
-            #                                  on=True,
-            #                                  isQueued=1)
-
-            # # 7) Lower to place (blocking)
-            # dType.SetPTPCmdEx(self.api,
-            #                   dType.PTPMode.PTPJUMPXYZMode,
-            #                   targetX, targetY, targetZ, 0,
-            #                   isQueued=1)
-
-            # # 8) Turn suction off (blocking)
-            # dType.SetEndEffectorSuctionCupEx(self.api,
-            #                                  enableCtrl=True,
-            #                                  on=False,
-            #                                  isQueued=1)
-
-            # 9) Return home (blocking)
+            self.gripperClose()
+            
+            # 7) Lower to place (blocking)
             dType.SetPTPCmdEx(self.api,
-                            dType.PTPMode.PTPMOVLXYZMode,
-                            self.homeX, self.homeY, self.homeZ, 0,
-                            isQueued=1)
+                              dType.PTPMode.PTPJUMPXYZMode,
+                              targetX, targetY, targetZ, targetR,
+                              isQueued=1)
+
+            print("moved to target")
+            
+
+            print(dType.GetEndEffectorGripper(self.api))
+            dType.SetEndEffectorGripperEx(self.api, enableCtrl = False, on = False, isQueued = 1)
+            dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=1)  # 2 s delay
+            
+            print(dType.GetEndEffectorGripper(self.api))
+
         except KeyboardInterrupt:
             self.emergency_stop()
             return

@@ -2,6 +2,8 @@ import cv2
 import numpy as np
 import pyrealsense2 as rs
 
+from DepthController import DepthController
+
 
 class CameraController:
     def __init__(self,
@@ -10,6 +12,7 @@ class CameraController:
                  square_length: float = 0.03,
                  camera_resolution=(1280, 720),
                  framerate: int = 30):
+            
         # board pattern (number of inner corners)
         self.pat_size   = (squares_x - 1, squares_y - 1)
         self.square_len = square_length
@@ -31,9 +34,14 @@ class CameraController:
                            [0,      0,      1       ]], dtype=np.float64)
         self.D = np.array(intr.coeffs, dtype=np.float64)
 
-        # Combined board‐pose + offset calibration (Option 2)
-        # This method sets self.R, self.Rt, self.t before back-projecting.
+        self.depth_model = DepthController(encoder='vitl', 
+                                        checkpoint_dir='checkpoints',
+                                        grayscale=False)
+
+        # get back project parameter from calibration
         self.rvec0, self.tvec0, self.offset = self._calibration()
+
+        
 
     def _calibration(self):
         """
@@ -128,6 +136,10 @@ class CameraController:
         cv2.circle(img, (u, v), 3, (0,0,255), -1)
         cv2.imshow(win, img.copy())
 
+        win = "Depth result"
+        result = self.depth_model.get_depth_map(img.copy())
+        cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
+        cv2.imshow(win, result)
 
 
 
@@ -183,6 +195,10 @@ class CameraController:
         z = Xb_raw[2] + self.offset[2]
         # mm conversion
         return x*1000, y*1000, z*1000
+
+    def get_depth(self):
+        result = self.depth_model.get_depth_map()
+        cv2.imshow()
 
     def shutdown(self):
         self.pipeline.stop()

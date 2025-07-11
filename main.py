@@ -3,6 +3,7 @@ import cv2
 from CameraController import CameraController
 from DoBotController import DoBotController
 
+z_safety_height = 45 # Z axis upward
 
 def main():
     # 1. Camera calibration (board + offset): press 'c' during prompts
@@ -13,7 +14,7 @@ def main():
     cv2.destroyAllWindows()  # remove calibration windows
 
     # 3. Connect and home the Dobot after 's'
-    robot = DoBotController(homeX=200, homeY=0, homeZ=75)
+    robot = DoBotController(homeX=200, homeY=0, homeZ=75, homeR = 25)
 
     print("Starting automatic pick-and-place sequence...")
 
@@ -27,16 +28,16 @@ def main():
         center, mask = detector.detect_pink_center(frame)
 
         # show feedback
-        debug = frame.copy()
+        # debug = frame.copy()
         if center:
-            cv2.circle(debug, center, 8, (0,255,0), 2)
-            cv2.putText(debug,
+            cv2.circle(mask, center, 8, (0,255,0), 2)
+            cv2.putText(mask,
                         f"Center: {center}",
-                        (10, debug.shape[0] - 10),
+                        (10, mask.shape[0] - 10),
                         cv2.FONT_HERSHEY_SIMPLEX,
                         0.6, (0,255,0), 2)
 
-        cv2.imshow("Detection Debug", debug)
+        # cv2.imshow("Detection Debug", debug)
         cv2.imshow("Pink Mask",       mask)
 
         # once the object is detected, perform pick-and-place
@@ -45,8 +46,9 @@ def main():
             Xb, Yb, Zb = detector.backproject(u, v)
             print(f"→ pick coords (mm): x={Xb:.1f}, y={Yb:.1f}, z={Zb:.1f}")
             # fixed target place coordinates
-            targetX, targetY, targetZ = 200, 100, -75
-            robot.pickAndPlace(Xb, Yb, Zb, targetX, targetY, targetZ)
+            targetX, targetY, targetZ, targetR = 150, 150, -75 + z_safety_height, 25
+            Zb += z_safety_height # safety height
+            robot.pickAndPlace(Xb, Yb, Zb, 25, targetX, targetY, targetZ, targetR)
             print("Pick-and-place complete.")
             break
 

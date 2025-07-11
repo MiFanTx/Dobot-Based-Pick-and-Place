@@ -75,10 +75,13 @@ class DoBotController:
 
     # Return home and disconnect Dobot
     def dobotDisconnect(self):
+        print("Attemp to disconnet dobot")
         # return to home first
-        self.moveHome()
-        dType.DisconnectDobot(self.api)
-        print("Dobot disconnected")
+        if self.connected:
+            self.moveHome()
+            dType.DisconnectDobot(self.api)
+            self.connected = False
+            print("Dobot disconnected")
 
     # Return true if task is still running
     def taskStatus(self):
@@ -146,42 +149,46 @@ class DoBotController:
         # 1) Clear any stale state/alarms
         dType.SetQueuedCmdClear(self.api)
         dType.ClearAllAlarmsState(self.api)
+        try:
 
-        # 2) Home (blocking)
-        dType.SetPTPCmdEx(self.api,
-                          dType.PTPMode.PTPMOVLXYZMode,
-                          self.homeX, self.homeY, self.homeZ, 0,
-                          isQueued=1)
+            # 2) Home (blocking)
+            dType.SetPTPCmdEx(self.api,
+                            dType.PTPMode.PTPMOVLXYZMode,
+                            self.homeX, self.homeY, self.homeZ, 0,
+                            isQueued=1)
 
-        # 3) Jump down to object (blocking)
-        dType.SetPTPCmdEx(self.api,
-                          dType.PTPMode.PTPJUMPXYZMode,
-                          objectX, objectY, objectZ+50, 0,
-                          isQueued=1)
+            # 3) Jump down to object (blocking)
+            dType.SetPTPCmdEx(self.api,
+                            dType.PTPMode.PTPJUMPXYZMode,
+                            objectX, objectY, objectZ+25, 0,
+                            isQueued=1)
 
-        # # 4) Turn suction on (blocking)
-        # dType.SetEndEffectorSuctionCupEx(self.api,
-        #                                  enableCtrl=True,
-        #                                  on=True,
-        #                                  isQueued=1)
+            # # 4) Turn suction on (blocking)
+            # dType.SetEndEffectorSuctionCupEx(self.api,
+            #                                  enableCtrl=True,
+            #                                  on=True,
+            #                                  isQueued=1)
 
-        # # 7) Lower to place (blocking)
-        # dType.SetPTPCmdEx(self.api,
-        #                   dType.PTPMode.PTPJUMPXYZMode,
-        #                   targetX, targetY, targetZ, 0,
-        #                   isQueued=1)
+            # # 7) Lower to place (blocking)
+            # dType.SetPTPCmdEx(self.api,
+            #                   dType.PTPMode.PTPJUMPXYZMode,
+            #                   targetX, targetY, targetZ, 0,
+            #                   isQueued=1)
 
-        # # 8) Turn suction off (blocking)
-        # dType.SetEndEffectorSuctionCupEx(self.api,
-        #                                  enableCtrl=True,
-        #                                  on=False,
-        #                                  isQueued=1)
+            # # 8) Turn suction off (blocking)
+            # dType.SetEndEffectorSuctionCupEx(self.api,
+            #                                  enableCtrl=True,
+            #                                  on=False,
+            #                                  isQueued=1)
 
-        # 9) Return home (blocking)
-        dType.SetPTPCmdEx(self.api,
-                          dType.PTPMode.PTPMOVLXYZMode,
-                          self.homeX, self.homeY, self.homeZ, 0,
-                          isQueued=1)
+            # 9) Return home (blocking)
+            dType.SetPTPCmdEx(self.api,
+                            dType.PTPMode.PTPMOVLXYZMode,
+                            self.homeX, self.homeY, self.homeZ, 0,
+                            isQueued=1)
+        except KeyboardInterrupt:
+            self.emergency_stop()
+            return
 
     # Emergency STOP 
     def emergency_stop(self):

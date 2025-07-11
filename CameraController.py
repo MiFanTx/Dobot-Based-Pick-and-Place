@@ -108,8 +108,8 @@ class CameraController:
         # board-frame raw
         Xb_raw = self.Rt @ (Xc - self.t)
 
-        x_origin = 0.210
-        y_origin = 0.010
+        x_origin = 0.222
+        y_origin = 0.030
         z_origin = -0.075
 
         # compute offset

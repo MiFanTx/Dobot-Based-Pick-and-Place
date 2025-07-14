@@ -75,6 +75,7 @@ class DoBotController:
         # return to home first
         if self.connected:
             self.moveHome()
+            self.gripperOff()
             dType.DisconnectDobot(self.api)
             self.connected = False
             print("Dobot disconnected")
@@ -117,38 +118,30 @@ class DoBotController:
             self.suction = True
             return dType.SetEndEffectorSuctionCupEx(self.api, enableCtrl = True, on = True, isQueued = 1)
 
-    def gripperClose(self):
-        # if (dType.GetEndEffectorGripper(self.api)[0] == 1):
-        #     print("Gripper already closed")
-        # else:
-            dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = True, isQueued = 1)
-            dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
-            if (dType.GetEndEffectorGripper(self.api)[0] == 1):
-                print("Gripper closed successfully")
-            else:
-                print("Failed to close gripper")
-
     def gripperOpen(self):
-        # if (dType.GetEndEffectorGripper(self.api)[0] == 0):
-        #     print("Gripper already opened")
-        # else:
-            dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = False, isQueued = 1)
-            dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
-            if (dType.GetEndEffectorGripper(self.api)[0] == 0):
-                print("Gripper opened successfully")
-            else:
-                print("Failed to open gripper")
+        dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = False, isQueued = 1)
+        dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
+        if (dType.GetEndEffectorGripper(self.api)[0] == 0):
+            print("Gripper opened successfully")
+        else:
+            print("Failed to open gripper")
+
+    def gripperClose(self):
+        dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = True, isQueued = 1)
+        dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
+        if (dType.GetEndEffectorGripper(self.api)[0] == 1):
+            print("Gripper closed successfully")
+        else:
+            print("Failed to close gripper")
+
 
     def gripperOff(self):
-        # if (dType.GetEndEffectorGripper(self.api)[0] == 0):
-        #     print("Gripper already opened")
-        # else:
-            dType.SetEndEffectorGripperEx(self.api, enableCtrl = False, on = False, isQueued = 1)
-            dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
-            if (dType.GetEndEffectorGripper(self.api)[0] == 0):
-                print("Gripper opened successfully")
-            else:
-                print("Failed to open gripper")
+        dType.SetEndEffectorGripperEx(self.api, enableCtrl = False, on = False, isQueued = 1)
+        dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
+        if (dType.GetEndEffectorGripper(self.api)[0] == 0):
+            print("Gripper turned off successfully")
+        else:
+            print("Failed to turn off gripper")
 
     # Jump move based on x, y, z and r
     def moveJump(self, x, y, z, r):
@@ -191,11 +184,9 @@ class DoBotController:
         """
         # 1) Clear any stale state/alarms
         dType.SetQueuedCmdClear(self.api)
-        # dType.ClearAllAlarmsState(self.api)
         self.clear_and_check_alarms()
 
         try:
-
             self.moveHome()
             self.get_current_pose()
 
@@ -215,8 +206,6 @@ class DoBotController:
 
 
             self.gripperClose()
-
-            # self.gripperClose()
             
             dType.SetPTPCmdEx(self.api,
                               dType.PTPMode.PTPJUMPXYZMode,
@@ -232,9 +221,7 @@ class DoBotController:
 
             self.gripperOpen()
 
-            print(dType.GetEndEffectorGripper(self.api))
-            dType.SetEndEffectorGripperEx(self.api, enableCtrl = False, on = False, isQueued = 1)
-            dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
+            self.clear_and_check_alarms()
 
         except KeyboardInterrupt:
             self.emergency_stop()

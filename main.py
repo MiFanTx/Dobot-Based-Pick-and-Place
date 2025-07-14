@@ -19,7 +19,7 @@ def main():
     print("Starting automatic pick-and-place sequence...")
 
     # 4. Perform detection-and-pick loop
-    cv2.namedWindow("Detection Debug", cv2.WINDOW_AUTOSIZE)
+    # cv2.namedWindow("Detection Debug", cv2.WINDOW_AUTOSIZE)
     cv2.namedWindow("Pink Mask",       cv2.WINDOW_AUTOSIZE)
 
     while True:

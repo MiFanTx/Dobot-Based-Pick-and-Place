@@ -48,10 +48,6 @@ class DoBotController:
                 dType.SetQueuedCmdClear(self.api)
                 # dType.ClearAllAlarmsState(self.api)
                 self.clear_and_check_alarms()
-
-                raw, length = dType.GetAlarmsState(self.api)
-                alarms = raw[:length].decode('utf-8').split(',')
-                print("Active alarms:", alarms)
                 
                 dType.SetPTPJointParams(self.api,100,100,100,100,100,100,100,100,isQueued = 0) # Configures maximum joint-space velocities and accelerations.
                 dType.SetPTPCoordinateParams(self.api,100,100,100,100,isQueued = 0) # Sets maximum Cartesian-space movement limits.
@@ -122,26 +118,37 @@ class DoBotController:
             return dType.SetEndEffectorSuctionCupEx(self.api, enableCtrl = True, on = True, isQueued = 1)
 
     def gripperClose(self):
-        # if (dType.GetEndEffectorGripper(self.api) == [1]):
+        # if (dType.GetEndEffectorGripper(self.api)[0] == 1):
         #     print("Gripper already closed")
         # else:
-        dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = True, isQueued = 1)
-        dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
-        if (dType.GetEndEffectorGripper(self.api) == [1]):
-            print("Gripper closed successfully")
-        else:
-            print("Failed to close gripper")
+            dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = True, isQueued = 1)
+            dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
+            if (dType.GetEndEffectorGripper(self.api)[0] == 1):
+                print("Gripper closed successfully")
+            else:
+                print("Failed to close gripper")
 
     def gripperOpen(self):
-        # if (dType.GetEndEffectorGripper(self.api) == [0]):
+        # if (dType.GetEndEffectorGripper(self.api)[0] == 0):
         #     print("Gripper already opened")
         # else:
-        dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = False, isQueued = 1)
-        dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
-        if (dType.GetEndEffectorGripper(self.api) == [0]):
-            print("Gripper opened successfully")
-        else:
-            print("Failed to open gripper")
+            dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = False, isQueued = 1)
+            dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
+            if (dType.GetEndEffectorGripper(self.api)[0] == 0):
+                print("Gripper opened successfully")
+            else:
+                print("Failed to open gripper")
+
+    def gripperOff(self):
+        # if (dType.GetEndEffectorGripper(self.api)[0] == 0):
+        #     print("Gripper already opened")
+        # else:
+            dType.SetEndEffectorGripperEx(self.api, enableCtrl = False, on = False, isQueued = 1)
+            dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
+            if (dType.GetEndEffectorGripper(self.api)[0] == 0):
+                print("Gripper opened successfully")
+            else:
+                print("Failed to open gripper")
 
     # Jump move based on x, y, z and r
     def moveJump(self, x, y, z, r):
@@ -184,45 +191,50 @@ class DoBotController:
         """
         # 1) Clear any stale state/alarms
         dType.SetQueuedCmdClear(self.api)
-        dType.ClearAllAlarmsState(self.api)
+        # dType.ClearAllAlarmsState(self.api)
+        self.clear_and_check_alarms()
+
         try:
 
-            # # 2) Home (blocking)
-            # dType.SetPTPCmdEx(self.api,
-            #                 dType.PTPMode.PTPMOVLXYZMode,
-            #                 self.homeX, self.homeY, self.homeZ, 20,
-            #                 isQueued=1)
             self.moveHome()
             self.get_current_pose()
 
             self.gripperOpen()
-            # print(dType.GetEndEffectorGripper(self.api))
-            # dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = False, isQueued = 1)
-            # dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=1)  # 2 s delay
 
-                        # 3) Jump down to object (blocking)
             dType.SetPTPCmdEx(self.api,
                             dType.PTPMode.PTPJUMPXYZMode,
                             objectX, objectY, objectZ, objectR,
                             isQueued=1)
             print("moved to object")
+            self.get_current_pose()
+
+            # dType.SetPTPCmdEx(self.api,
+            #                 dType.PTPMode.PTPMOVLXYZMode,
+            #                 self.homeX, self.homeY, self.homeZ, 25,
+            #                 isQueued=1)
+
 
             self.gripperClose()
+
+            # self.gripperClose()
             
-            # 7) Lower to place (blocking)
             dType.SetPTPCmdEx(self.api,
                               dType.PTPMode.PTPJUMPXYZMode,
                               targetX, targetY, targetZ, targetR,
                               isQueued=1)
-
             print("moved to target")
-            
+            self.get_current_pose()
+
+            # dType.SetPTPCmdEx(self.api,
+            #                 dType.PTPMode.PTPMOVLXYZMode,
+            #                 self.homeX, self.homeY, self.homeZ, 25,
+            #                 isQueued=1)
+
+            self.gripperOpen()
 
             print(dType.GetEndEffectorGripper(self.api))
             dType.SetEndEffectorGripperEx(self.api, enableCtrl = False, on = False, isQueued = 1)
-            dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=1)  # 2 s delay
-            
-            print(dType.GetEndEffectorGripper(self.api))
+            dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
 
         except KeyboardInterrupt:
             self.emergency_stop()
@@ -251,9 +263,11 @@ class DoBotController:
 
     def clear_and_check_alarms(self):
         # 1) clear all alarms
-        dType.ClearAllAlarmsState(self.api)
+        # dType.ClearAllAlarmsState(self.api)
 
         # 2) get back the raw byte-buffer + its length
         raw, length = dType.GetAlarmsState(self.api)
         alarms = raw[:length].decode('utf-8').split(',')
         print("Active alarms:", alarms)
+        dType.ClearAllAlarmsState(self.api)
+

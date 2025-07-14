@@ -16,7 +16,7 @@ def main():
     # 3. Connect and home the Dobot after 's'
     robot = DoBotController(homeX=200, homeY=0, homeZ=75, homeR = 25)
 
-    print("Starting automatic pick-and-place sequence...")
+    print("[SEQUENCE]   Starting automatic pick-and-place…")
 
     # 4. Perform detection-and-pick loop
     # cv2.namedWindow("Detection Debug", cv2.WINDOW_AUTOSIZE)
@@ -44,18 +44,21 @@ def main():
         if center:
             u, v = center
             Xb, Yb, Zb = detector.backproject(u, v)
-            print(f"→ pick coords (mm): x={Xb:.1f}, y={Yb:.1f}, z={Zb:.1f}")
+            print(f"[PICK]       Coordinates (mm): x = {Xb:.1f}, y = {Yb:.1f}, z = {Zb:.1f}")
             # fixed target place coordinates
-            targetX, targetY, targetZ, targetR = 150, 150, -75 + z_safety_height, 25
+            targetX, targetY, targetZ, targetR = 150, 150, -75 + z_safety_height, -75
             Zb += z_safety_height # safety height
             robot.pickAndPlace(Xb, Yb, Zb, 25, targetX, targetY, targetZ, targetR)
-            print("Pick-and-place complete.")
+            print("[SEQUENCE]   Pick-and-place complete")
+            print("-----------------------------------Pick and Place Done-------------------------------")
+
             break
 
     # cleanup
     detector.shutdown()
     robot.dobotDisconnect()
     cv2.destroyAllWindows()
+    print("[SEQUENCE]   Program terminated")
 
 if __name__ == "__main__":
     main()

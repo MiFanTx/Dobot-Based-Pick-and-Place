@@ -61,7 +61,7 @@ class CameraController:
                          .T.reshape(-1, 2)
                          * self.square_len)
 
-        print("Align the board in view. Press 'c' to capture calibration.")
+        print("[CALIB]      Align the board in view. Press 'c' to capture calibration.")
         while True:
             img = self.get_frame()
             gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -86,6 +86,7 @@ class CameraController:
             cv2.imshow(win, disp)
             key = cv2.waitKey(1) & 0xFF
             if key == ord('c') and found:
+                print("[CALIB]      Chessboard found, refining corners…")
                 cv2.destroyWindow(win)
                 # refine corner positions
                 term = (cv2.TERM_CRITERIA_EPS |
@@ -116,19 +117,21 @@ class CameraController:
         # board-frame raw
         Xb_raw = self.Rt @ (Xc - self.t)
 
-        x_origin = 0.222
-        y_origin = 0.030
-        z_origin = -0.075
+        origin = np.array([0.222, 0.030, -0.075], dtype=np.float64)
+        # x_origin = 0.222
+        # y_origin = 0.030
+        # z_origin = -0.075
 
         # compute offset
-        x_off = x_origin - Xb_raw[0]
-        y_off = y_origin + Xb_raw[1]
-        z_off = z_origin - Xb_raw[2]
+        offset = origin.copy()
+        offset[0] = origin[0] - Xb_raw[0]
+        offset[1] = origin[1] + Xb_raw[1]
+        offset[2] = origin[2] - Xb_raw[2]
 
-        print("Calibration complete:")
-        print(f"Measured Origin: x={x_origin:.3f}, y={y_origin:.3f}, z={z_origin:.3f}")
-        print(f"Detected Origin: x={Xb_raw[0]:.3f}, y={Xb_raw[1]:.3f}, z={Xb_raw[2]:.3f}")
-        print(f"Offset calibrated: x={x_off:.3f}, y={y_off:.3f}, z={z_off:.3f}")
+        print("[CALIB]      Calibration complete")
+        print(f"[CALIB]      Model center       : {origin[0]:.3f}, {origin[1]:.3f}, {origin[2]:.3f}")
+        print(f"[CALIB]      Observed center    : {Xb_raw[0]:.3f}, {Xb_raw[1]:.3f}, {Xb_raw[2]:.3f}")
+        print(f"[CALIB]      Computed offset    : {offset[0]:.3f}, {offset[1]:.3f}, {offset[2]:.3f}")
         
         win = "Calibration result"
         cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
@@ -140,16 +143,14 @@ class CameraController:
         result = self.depth_model.get_depth_map(img.copy())
         cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
         cv2.imshow(win, result)
+        print("-----------------------------------Calibration Done-----------------------------------")
 
-
-
-
-        return rvec, tvec, np.array([x_off, y_off, z_off], dtype=np.float64)
+        return rvec, tvec, offset
 
     def wait_for_start(self):
         win = "Ready? Press 's' to start"
         cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
-        print("Place your object in front of the robot, then press 's' to begin.")
+        print("[READY]      Place your object and press 's' to begin.")
         while True:
             img = self.get_frame()
             cv2.putText(img,
@@ -161,7 +162,9 @@ class CameraController:
             if cv2.waitKey(1) == ord('s'):
                 break
         cv2.destroyWindow(win)
-        print("Starting detection...")
+        print("[READY]      Program Started")
+        print("-----------------------------------Program Started------------------------------------")
+
 
     def get_frame(self):
         frames = self.pipeline.wait_for_frames()

@@ -30,55 +30,57 @@ class DoBotController:
         # Connect and configure dobot
         self.dobotConnect()
 
-    def __del__(self):
-        print("del disconnect")
-        self.dobotDisconnect()
+    # def __del__(self):
+    #     print("[ROBOT]      Object deleted")
+    #     self.dobotDisconnect()
 
     # Connect to Dobot and set parameters
     def dobotConnect(self):
         if(self.connected):
-            print("Dobot already connected")
+            print("[ROBOT]      Already connected")
             return
 
         else:
             state = dType.ConnectDobot(self.api, "/dev/ttyUSB0", 115200)[0] # Custom port name
             if(state == dType.DobotConnect.DobotConnect_NoError):
-                print("Connect Successful")
+                print("[ROBOT]      Connected successfully")
 
                 dType.SetQueuedCmdClear(self.api)
                 # dType.ClearAllAlarmsState(self.api)
                 self.clear_and_check_alarms()
                 
+                print("[ROBOT]      Configuring motion params")
                 dType.SetPTPJointParams(self.api,100,100,100,100,100,100,100,100,isQueued = 0) # Configures maximum joint-space velocities and accelerations.
                 dType.SetPTPCoordinateParams(self.api,100,100,100,100,isQueued = 0) # Sets maximum Cartesian-space movement limits.
                 dType.SetPTPJumpParams(self.api, 50, 150, isQueued = 0) # Defines the characteristics of JUMP moves.
                 dType.SetPTPCommonParams(self.api, 50, 50, isQueued = 0) # Applies global scaling factors to PTP motions.
 
-                print("run home command")
+                print("[ROBOT]      Robot initialising…")
                 dType.SetHOMEParams(self.api, self.homeX, self.homeY, self.homeZ, self.homeR, isQueued = 0)
                 dType.SetHOMECmd(self.api, temp = 0, isQueued = 0)
                 dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
 
                 self.connected = True
+                print("-----------------------------------Robot Ready---------------------------------------")
                 return self.connected
 
             else:
                 if(state == dType.DobotConnect.DobotConnect_Occupied):
-                    print("Connect Fail, Device Occupied")
+                    print("[ROBOT]      Connect Fail, Device Occupied")
                 else:
-                    print("Connect Fail, Device Not Found")
+                    print("[ROBOT]      Connect Fail, Device Not Found")
                 return self.connected
 
     # Return home and disconnect Dobot
     def dobotDisconnect(self):
-        print("Attemp to disconnet dobot")
+        print("[ROBOT]      Disconnecting Dobot…")
         # return to home first
         if self.connected:
             self.moveHome()
             self.gripperOff()
             dType.DisconnectDobot(self.api)
             self.connected = False
-            print("Dobot disconnected")
+        print("[ROBOT]      Dobot disconnected")
 
     # # Return true if task is still running
     # def taskStatus(self):
@@ -89,25 +91,22 @@ class DoBotController:
     #     return current_idx < self.last_idx
 
     def get_current_pose(self):
-        # 1) Prepare a Pose struct
         pose = dType.Pose()
-
-        # 2) Call GetPose to fill it (blocking for a few ms)
         pose = dType.GetPose(self.api)
-        x, y, z      = pose[0], pose[1], pose[2]              # in mm
-        orientation = pose[3]                            # in degrees about the Z-axis
-        joints       = pose[4:]                # J1, J2, J3, J4
+        x, y, z      = pose[0], pose[1], pose[2]          # in mm
+        orientation  = pose[3]                            # in degrees about the Z-axis
+        joints       = pose[4:]                           # J1, J2, J3, J4
 
-        print(f"Position: ({x:.1f}, {y:.1f}, {z:.1f}) mm")
-        print(f"End-effector rotation (r): {orientation:.2f}°")
-        print(f"Joint angles: {joints}")
+        print(f"[POSE]       Position          : {x:.1f}, {y:.1f}, {z:.1f} mm")
+        print(f"[POSE]       Rotation (r)      : {orientation:.2f}°")
+        print(f"[POSE]       Joint angles      : {joints}")
 
         return pose
 
     # Move to home location
     def moveHome(self):
         self.moveJump(self.homeX, self.homeY, self.homeZ, self.homeR)
-        print("moved to home")
+        print("[ROBOT]      Moved to home")
 
     # Toggle suction cup
     def suctionToggle(self):
@@ -120,28 +119,34 @@ class DoBotController:
 
     def gripperOpen(self):
         dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = False, isQueued = 1)
-        dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
-        if (dType.GetEndEffectorGripper(self.api)[0] == 0):
-            print("Gripper opened successfully")
-        else:
-            print("Failed to open gripper")
+        dType.SetWAITCmd(self.api, waitTime=1, isQueued=0)  # 2 s delay
+        state = dType.GetEndEffectorGripper(self.api)[0]
+        print(f"[GRIPPER]    Open {'✔' if state==0 else '✘'}")
+        # if (dType.GetEndEffectorGripper(self.api)[0] == 0):
+        #     print("Gripper opened successfully")
+        # else:
+        #     print("Failed to open gripper")
 
     def gripperClose(self):
         dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = True, isQueued = 1)
-        dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
-        if (dType.GetEndEffectorGripper(self.api)[0] == 1):
-            print("Gripper closed successfully")
-        else:
-            print("Failed to close gripper")
+        dType.SetWAITCmd(self.api, waitTime=1, isQueued=0)  # 2 s delay
+        state = dType.GetEndEffectorGripper(self.api)[0]
+        print(f"[GRIPPER]    Close {'✔' if state==1 else '✘'}")
+        # if (dType.GetEndEffectorGripper(self.api)[0] == 1):
+        #     print("Gripper closed successfully")
+        # else:
+        #     print("Failed to close gripper")
 
 
     def gripperOff(self):
         dType.SetEndEffectorGripperEx(self.api, enableCtrl = False, on = False, isQueued = 1)
-        dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
-        if (dType.GetEndEffectorGripper(self.api)[0] == 0):
-            print("Gripper turned off successfully")
-        else:
-            print("Failed to turn off gripper")
+        dType.SetWAITCmd(self.api, waitTime=1, isQueued=0)  # 2 s delay
+        state = dType.GetEndEffectorGripper(self.api)[0]
+        print(f"[GRIPPER]    Off   {'✔' if state==0 else '✘'}")
+        # if (dType.GetEndEffectorGripper(self.api)[0] == 0):
+        #     print("Gripper turned off successfully")
+        # else:
+        #     print("Failed to turn off gripper")
 
     # Jump move based on x, y, z and r
     def moveJump(self, x, y, z, r):
@@ -178,7 +183,7 @@ class DoBotController:
     def pickAndPlace(self, objectX, objectY, objectZ, objectR,
                            targetX, targetY, targetZ, targetR):
         """
-        A fully‐blocking pick-and-place using the Dobot Magician 'Ex' APIs.
+        A fully blocking pick-and-place using the Dobot Magician 'Ex' APIs.
         This will home, jump to the object, pick it, jump to the target, release,
         and then return home—waiting for each step to finish before proceeding.
         """
@@ -192,32 +197,13 @@ class DoBotController:
 
             self.gripperOpen()
 
-            dType.SetPTPCmdEx(self.api,
-                            dType.PTPMode.PTPJUMPXYZMode,
-                            objectX, objectY, objectZ, objectR,
-                            isQueued=1)
-            print("moved to object")
+            self.moveJump(objectX, objectY, objectZ, objectR)
             self.get_current_pose()
-
-            # dType.SetPTPCmdEx(self.api,
-            #                 dType.PTPMode.PTPMOVLXYZMode,
-            #                 self.homeX, self.homeY, self.homeZ, 25,
-            #                 isQueued=1)
-
 
             self.gripperClose()
-            
-            dType.SetPTPCmdEx(self.api,
-                              dType.PTPMode.PTPJUMPXYZMode,
-                              targetX, targetY, targetZ, targetR,
-                              isQueued=1)
-            print("moved to target")
-            self.get_current_pose()
 
-            # dType.SetPTPCmdEx(self.api,
-            #                 dType.PTPMode.PTPMOVLXYZMode,
-            #                 self.homeX, self.homeY, self.homeZ, 25,
-            #                 isQueued=1)
+            self.moveJump(targetX, targetY, targetZ, targetR)
+            self.get_current_pose()
 
             self.gripperOpen()
 
@@ -229,7 +215,7 @@ class DoBotController:
 
     # Emergency STOP 
     def emergency_stop(self):
-        print("⚠️ Controller forcing stop")
+        print("[EMERGENCY]  STOP button pressed! Forcing halt…")
         self.stop_event.set()
         # spawn non-daemon handler
         self._emergency_thread = threading.Thread(target=self._emergency_handler, daemon=False)
@@ -240,10 +226,9 @@ class DoBotController:
         # Force-stop the Dobot queue
         dType.SetQueuedCmdForceStopExec(self.api)
         dType.SetQueuedCmdStopExec(self.api)
-        print("emergency handler called")
         try:
             dType.DisconnectDobot(self.api)
-            print("emergency stop disconnect")
+            print("[EMERGENCY]  Dobot disconnected")
         except Exception as e:
             print("Emergency handler error:", e)
         os._exit(1)
@@ -255,6 +240,9 @@ class DoBotController:
         # 2) get back the raw byte-buffer + its length
         raw, length = dType.GetAlarmsState(self.api)
         alarms = raw[:length].decode('utf-8').split(',')
-        print("Active alarms:", alarms)
-        dType.ClearAllAlarmsState(self.api)
+        if(alarms == ['\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00']):
+            print("[ALARM]      No alarms")
+        else:
+            print(f"[ALARM]      Active alarms      : {alarms}")
+            dType.ClearAllAlarmsState(self.api)
 

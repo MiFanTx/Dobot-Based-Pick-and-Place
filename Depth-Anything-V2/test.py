@@ -30,6 +30,7 @@ raw_img = cv2.imread('assets/test_indoor_ball.jpg') # HxWxC BGR image
 # Start timing
 start = timer()
 depth = model.infer_image(raw_img) # HxW raw depth map in numpy
+
 end = timer()
 elapsed = end - start
 

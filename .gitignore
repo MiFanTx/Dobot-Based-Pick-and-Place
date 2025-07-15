@@ -34,3 +34,8 @@ figures/
 *.swp
 .DS_Store
 Thumbs.db
+
+cosypose/
+pattern/
+checkpoints/
+

@@ -52,7 +52,7 @@ class DoBotController:
                 print("[ROBOT]      Configuring motion params")
                 dType.SetPTPJointParams(self.api,100,100,100,100,100,100,100,100,isQueued = 0) # Configures maximum joint-space velocities and accelerations.
                 dType.SetPTPCoordinateParams(self.api,100,100,100,100,isQueued = 0) # Sets maximum Cartesian-space movement limits.
-                dType.SetPTPJumpParams(self.api, 50, 150, isQueued = 0) # Defines the characteristics of JUMP moves.
+                dType.SetPTPJumpParams(self.api, 30, 200, isQueued = 0) # Defines the characteristics of JUMP moves.
                 dType.SetPTPCommonParams(self.api, 50, 50, isQueued = 0) # Applies global scaling factors to PTP motions.
 
                 print("[ROBOT]      Robot initialising…")
@@ -61,7 +61,7 @@ class DoBotController:
                 dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
 
                 self.connected = True
-                print("-----------------------------------Robot Ready---------------------------------------")
+                print("-----------------------------------Robot Ready-------------------------------------")
                 return self.connected
 
             else:
@@ -99,7 +99,7 @@ class DoBotController:
 
         print(f"[POSE]       Position          : {x:.1f}, {y:.1f}, {z:.1f} mm")
         print(f"[POSE]       Rotation (r)      : {orientation:.2f}°")
-        print(f"[POSE]       Joint angles      : {joints}")
+        print(f"[POSE]       Joint angles      : {', '.join(f'{j:.1f}' for j in joints)}")
 
         return pose
 
@@ -150,7 +150,11 @@ class DoBotController:
 
     # Jump move based on x, y, z and r
     def moveJump(self, x, y, z, r):
-        dType.SetPTPCmdEx(self.api, dType.PTPMode.PTPJUMPXYZMode, x, y, z, r, isQueued = 1)
+        # dType.SetPTPCmdEx(self.api, dType.PTPMode.PTPJUMPXYZMode, x, y, z, r, isQueued = 1)
+        self.moveLinear(x, y, z + 30, r)
+        self.moveLinear(x, y, z, r)
+        self.moveLinear(x, y, z + 30, r)
+
 
     # Linear move based on x, y, z and r
     def moveLinear(self, x, y, z, r):
@@ -197,15 +201,19 @@ class DoBotController:
 
             self.gripperOpen()
 
-            self.moveJump(objectX, objectY, objectZ, objectR)
+            self.moveLinear(objectX, objectY, objectZ + 30, objectR)
+            self.moveLinear(objectX, objectY, objectZ, objectR)
             self.get_current_pose()
-
             self.gripperClose()
+            self.moveLinear(objectX, objectY, objectZ + 30, objectR)
+            # self.moveJump(objectX, objectY, objectZ, objectR)
 
-            self.moveJump(targetX, targetY, targetZ, targetR)
+            self.moveLinear(targetX, targetY, targetZ + 30, targetR)
+            self.moveLinear(targetX, targetY, targetZ, targetR)
             self.get_current_pose()
-
             self.gripperOpen()
+            self.moveLinear(targetX, targetY, targetZ + 30, targetR)
+            # self.moveJump(targetX, targetY, targetZ, targetR)
 
             self.clear_and_check_alarms()
 

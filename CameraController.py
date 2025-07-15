@@ -117,7 +117,7 @@ class CameraController:
         # board-frame raw
         Xb_raw = self.Rt @ (Xc - self.t)
 
-        origin = np.array([0.222, 0.030, -0.075], dtype=np.float64)
+        origin = np.array([0.225, 0.025, -0.075], dtype=np.float64)
         # x_origin = 0.222
         # y_origin = 0.030
         # z_origin = -0.075
@@ -143,7 +143,7 @@ class CameraController:
         result = self.depth_model.get_depth_map(img.copy())
         cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
         cv2.imshow(win, result)
-        print("-----------------------------------Calibration Done-----------------------------------")
+        print("-----------------------------------Calibration Done--------------------------------")
 
         return rvec, tvec, offset
 
@@ -163,14 +163,14 @@ class CameraController:
                 break
         cv2.destroyWindow(win)
         print("[READY]      Program Started")
-        print("-----------------------------------Program Started------------------------------------")
+        print("-----------------------------------Program Started---------------------------------")
 
 
     def get_frame(self):
         frames = self.pipeline.wait_for_frames()
         return np.asanyarray(frames.get_color_frame().get_data())
 
-    def detect_pink_center(self, img):
+    def detect_pink_object(self, img):
         hsv   = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
         lower = np.array([160,100,100])
         upper = np.array([180,255,255])
@@ -180,12 +180,21 @@ class CameraController:
         if not cnts:
             return None, mask
         c = max(cnts, key=cv2.contourArea)
+        # 3d coordinates
+        rect = cv2.minAreaRect(c)
+        box2d = cv2.boxPoints(rect).astype(int)
+        p3d = np.array([self.backproject(u,v) for (u,v) in box2d])
+        v3d   = p3d[1] - p3d[0] if np.linalg.norm(p3d[1]-p3d[0])>np.linalg.norm(p3d[2]-p3d[1]) else p3d[2]-p3d[1]
+        yaw   = np.degrees(np.arctan2(v3d[1], v3d[0]))
+        r = np.clip(yaw, -125, 175)
+        x, y, z = p3d.mean(axis=0)
+        # 2d center
         M = cv2.moments(c)
         if M["m00"] == 0:
             return None, mask
         cx = int(M["m10"]/M["m00"])
         cy = int(M["m01"]/M["m00"])
-        return (cx, cy), mask
+        return (cx, cy), [x, y, z, r], mask
 
     def backproject(self, u: int, v: int):
         m = np.linalg.inv(self.K) @ np.array([u, v, 1.], dtype=np.float64)
@@ -193,9 +202,9 @@ class CameraController:
         Xc = s * m
         Xb_raw = self.Rt @ (Xc - self.t)
         # apply offset
-        x = Xb_raw[0] + self.offset[0]
+        x =  Xb_raw[0] + self.offset[0]
         y = -Xb_raw[1] + self.offset[1]
-        z = Xb_raw[2] + self.offset[2]
+        z =  Xb_raw[2] + self.offset[2]
         # mm conversion
         return x*1000, y*1000, z*1000
 

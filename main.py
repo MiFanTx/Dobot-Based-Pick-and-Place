@@ -25,7 +25,7 @@ def main():
     while True:
         # fetch a frame and detect the pink object
         frame = detector.get_frame()
-        center, mask = detector.detect_pink_center(frame)
+        center, coordinate, mask = detector.detect_pink_object(frame)
 
         # show feedback
         # debug = frame.copy()
@@ -42,15 +42,17 @@ def main():
 
         # once the object is detected, perform pick-and-place
         if center:
-            u, v = center
-            Xb, Yb, Zb = detector.backproject(u, v)
-            print(f"[PICK]       Coordinates (mm): x = {Xb:.1f}, y = {Yb:.1f}, z = {Zb:.1f}")
+            # u, v = center
+            # Xb, Yb, Zb = detector.backproject(u, v)
+            print(f"[PICK]       Coordinates (mm): x = {coordinate[0]:.1f}, y = {coordinate[1]:.1f}, z = {coordinate[2]:.1f}, r = {coordinate[3]:.1f}")
             # fixed target place coordinates
-            targetX, targetY, targetZ, targetR = 150, 150, -75 + z_safety_height, -75
-            Zb += z_safety_height # safety height
-            robot.pickAndPlace(Xb, Yb, Zb, 25, targetX, targetY, targetZ, targetR)
+            targetX, targetY, targetZ, targetR = 150, 150, -75 + z_safety_height, -90
+            coordinate[2] += z_safety_height # safety height
+            coordinate[3] += 40              # r offset
+            targetR += 40                    # r offset
+            robot.pickAndPlace(coordinate[0], coordinate[1], coordinate[2], coordinate[3], targetX, targetY, targetZ, targetR)
             print("[SEQUENCE]   Pick-and-place complete")
-            print("-----------------------------------Pick and Place Done-------------------------------")
+            print("-----------------------------------Pick and Place Done-----------------------------")
 
             break
 

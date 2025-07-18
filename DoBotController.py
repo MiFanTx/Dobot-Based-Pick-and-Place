@@ -8,6 +8,8 @@ import threading
 import time
 from ctypes import byref, cdll
 
+import numpy as np
+
 import DobotDllType as dType
 
 # sys.path.insert(1,'./DLL')
@@ -186,15 +188,16 @@ class DoBotController:
 
     def pickAndPlace(self, objectX, objectY, objectZ, objectR,
                            targetX, targetY, targetZ, targetR):
-        """
-        A fully blocking pick-and-place using the Dobot Magician 'Ex' APIs.
-        This will home, jump to the object, pick it, jump to the target, release,
-        and then return home—waiting for each step to finish before proceeding.
-        """
         # 1) Clear any stale state/alarms
         dType.SetQueuedCmdClear(self.api)
         self.clear_and_check_alarms()
 
+        # objectR = self.select_gripper_angle(objectR)
+        # if objectR is None:
+        #     return
+        # targetR = self.select_gripper_angle(targetR)
+        # if targetR is None:
+        #     return
         try:
             self.moveHome()
             self.get_current_pose()
@@ -221,6 +224,37 @@ class DoBotController:
             self.emergency_stop()
             return
 
+    def select_gripper_angle(yaw_cam_deg: float,
+                         gripper_offset_deg: float = 25.0,
+                         r_limit_deg: float = 150.0,
+                         clip_tolerance_deg: float = 15.0):
+        """
+        Map a vision‑reported yaw (marker X‑axis) to a Dobot R‑axis command.
+
+        Returns:
+            corrected_Rdeg  – angle to send to Dobot  (already includes +offset)
+            None            – if no safe solution exists
+        """
+        # 1) normalise yaw into [-180, 180)
+        yaw_norm = (yaw_cam_deg + 180.0) % 360.0 - 180.0   #  e.g. 200→ -160
+        # 2) two equivalent grasps: yaw_norm OR yaw_norm ± 180
+        candidates = [yaw_norm,
+                    yaw_norm - 180.0 if yaw_norm > 0 else yaw_norm + 180.0]
+
+        for raw in candidates:
+            cmd = raw + gripper_offset_deg          # add tool offset
+            if -r_limit_deg <= cmd <= r_limit_deg:  # inside limits already
+                return cmd
+
+            # 3) auto‑clip to boundary if within tolerance
+            clipped = np.clip(cmd, -r_limit_deg, r_limit_deg)
+            if abs(cmd - clipped) <= clip_tolerance_deg:
+                return clipped
+
+        # 4) nothing worked
+        print(f"[ERROR]      Yaw {yaw_cam_deg:.1f}° cannot be achieved safely; aborting.")
+        return None
+
     # Emergency STOP 
     def emergency_stop(self):
         print("[EMERGENCY]  STOP button pressed! Forcing halt…")
@@ -242,10 +276,6 @@ class DoBotController:
         os._exit(1)
 
     def clear_and_check_alarms(self):
-        # 1) clear all alarms
-        # dType.ClearAllAlarmsState(self.api)
-
-        # 2) get back the raw byte-buffer + its length
         raw, length = dType.GetAlarmsState(self.api)
         alarms = raw[:length].decode('utf-8').split(',')
         if(alarms == ['\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00']):
@@ -253,4 +283,3 @@ class DoBotController:
         else:
             print(f"[ALARM]      Active alarms      : {alarms}")
             dType.ClearAllAlarmsState(self.api)
-

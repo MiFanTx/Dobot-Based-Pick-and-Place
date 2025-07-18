@@ -1,66 +1,107 @@
 import cv2
+import numpy as np
 
-from CameraController import CameraController
+from CameraController import (CameraController, make_dashboard,
+                              resize_for_display)
 from DoBotController import DoBotController
 
-z_safety_height = 45 # Z axis upward
+# ------------------------------------------------------------------
+# USER CONFIG  (EDIT THESE)
+# ------------------------------------------------------------------
+MARKER_ID         = 0        # Aruco marker ID
+MARKER_SIZE       = 0.03     # Actual length of marker in m
+DISPLAY_SCALE     = 0.5      # shrink dashboard to 50% of full size
+STABLE_COUNT      = 5        # n consecutive good frames before auto-pick
+# USE_PINK_FALLBACK = False    # fallback to pink detection if marker missing
+Z_SAFETY_HEIGHT   = 45       # mm above detected surface before moves
+R_GRIPPER_OFFSET  = 25
+
 
 def main():
-    # 1. Camera calibration (board + offset): press 'c' during prompts
-    detector = CameraController(7, 5, 0.03)
+    # 1. Camera calibration (press 'c' when chessboard detected)
+    detector = CameraController()
 
-    # 2. Wait for user to signal start ('s') with the actual workpiece in view
+    # update marker size
+    detector.marker_length = MARKER_SIZE
+
+    # 2. Wait for start
     detector.wait_for_start()
-    cv2.destroyAllWindows()  # remove calibration windows
+    cv2.destroyAllWindows()
 
-    # 3. Connect and home the Dobot after 's'
-    robot = DoBotController(homeX=200, homeY=0, homeZ=75, homeR = 25)
+    # 3. Connect robot
+    robot = DoBotController(homeX=200, homeY=0, homeZ=75, homeR=25)
 
     print("[SEQUENCE]   Starting automatic pick-and-place…")
 
-    # 4. Perform detection-and-pick loop
-    # cv2.namedWindow("Detection Debug", cv2.WINDOW_AUTOSIZE)
-    cv2.namedWindow("Pink Mask",       cv2.WINDOW_AUTOSIZE)
+    # create dashboard window
+    cv2.namedWindow("Dashboard", cv2.WINDOW_NORMAL)
+    cv2.resizeWindow("Dashboard", 1600, 900)
+
+    good_frames = 0
+    last_coord  = None
 
     while True:
-        # fetch a frame and detect the pink object
         frame = detector.get_frame()
-        center, coordinate, mask = detector.detect_pink_object(frame)
+        depth_vis = detector.depth_model.get_depth_map(frame)
 
-        # show feedback
-        # debug = frame.copy()
-        if center:
-            cv2.circle(mask, center, 8, (0,255,0), 2)
-            cv2.putText(mask,
-                        f"Center: {center}",
-                        (10, mask.shape[0] - 10),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.6, (0,255,0), 2)
+        # detect ArUco marker
+        center, coordinate, dbg = detector.detect_single_marker(frame, desired_id=MARKER_ID)
 
-        # cv2.imshow("Detection Debug", debug)
-        cv2.imshow("Pink Mask",       mask)
+        # # optional fallback to pink segmentation
+        # if center is None and USE_PINK_FALLBACK:
+        #     center, coordinate, mask = detector.detect_pink_object(frame)
+        #     dbg = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR) if mask is not None else frame
 
-        # once the object is detected, perform pick-and-place
-        if center:
-            # u, v = center
-            # Xb, Yb, Zb = detector.backproject(u, v)
-            print(f"[PICK]       Coordinates (mm): x = {coordinate[0]:.1f}, y = {coordinate[1]:.1f}, z = {coordinate[2]:.1f}, r = {coordinate[3]:.1f}")
-            # fixed target place coordinates
-            targetX, targetY, targetZ, targetR = 150, 150, -75 + z_safety_height, -90
-            coordinate[2] += z_safety_height # safety height
-            coordinate[3] += 40              # r offset
-            targetR += 40                    # r offset
-            robot.pickAndPlace(coordinate[0], coordinate[1], coordinate[2], coordinate[3], targetX, targetY, targetZ, targetR)
-            print("[SEQUENCE]   Pick-and-place complete")
-            print("-----------------------------------Pick and Place Done-----------------------------")
+        # build dashboard
+        dash_full = make_dashboard(tl=frame, tr=dbg, bl=depth_vis, br=None)
+        # dash = resize_for_display(dash_full, DISPLAY_SCALE) if dash_full is not None else None
 
+        if dash_full is not None:
+            cv2.imshow("Dashboard", dash_full)
+
+        # user input
+        key = cv2.waitKey(1) & 0xFF
+        if key == ord('q') or key == 27:  # ESC
+            last_coord = None
+            break
+        if key == ord('p') and coordinate: # Manual start
+            last_coord = coordinate
             break
 
-    # cleanup
+        # auto-pick after N good frames
+        if coordinate:
+            good_frames += 1
+            last_coord = coordinate
+            cv2.setWindowTitle("Dashboard", f"Dashboard (detected {good_frames}/{STABLE_COUNT})")
+            if good_frames >= STABLE_COUNT:
+                break
+        else:
+            good_frames = 0
+            cv2.setWindowTitle("Dashboard", "Dashboard (no marker)")
+
+    if last_coord:
+        pickX, pickY, pickZ, pickR = last_coord
+        print(f"[PICK]       Detected (mm): x={pickX:.1f} y={pickY:.1f} z={pickZ:.1f} r={pickR:.1f}")
+
+        # raise to safe height above surface
+        pickZ += Z_SAFETY_HEIGHT
+        pickR += R_GRIPPER_OFFSET
+
+        # example drop target
+        targetX, targetY, targetZ, targetR = 150, 150, -75 + Z_SAFETY_HEIGHT, 0 + R_GRIPPER_OFFSET
+
+        robot.pickAndPlace(pickX, pickY, pickZ, pickR,
+                           targetX, targetY, targetZ, targetR)
+        print("[SEQUENCE]   Pick-and-place complete.")
+        print("-----------------------------------Pick and Place Done-----------------------------")
+    else:
+        print("[SEQUENCE]   No valid detection; aborting pick.")
+
     detector.shutdown()
     robot.dobotDisconnect()
     cv2.destroyAllWindows()
     print("[SEQUENCE]   Program terminated")
+
 
 if __name__ == "__main__":
     main()

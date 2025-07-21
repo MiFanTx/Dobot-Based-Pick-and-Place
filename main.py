@@ -9,12 +9,12 @@ from DoBotController import DoBotController
 # USER CONFIG  (EDIT THESE)
 # ------------------------------------------------------------------
 MARKER_ID         = 0        # Aruco marker ID
-MARKER_SIZE       = 0.03     # Actual length of marker in m
-DISPLAY_SCALE     = 0.5      # shrink dashboard to 50% of full size
+MARKER_SIZE       = 0.014     # Actual length of marker in m
+DISPLAY_SCALE     = 1        # shrink dashboard to 50% of full size
 STABLE_COUNT      = 5        # n consecutive good frames before auto-pick
 # USE_PINK_FALLBACK = False    # fallback to pink detection if marker missing
 Z_SAFETY_HEIGHT   = 45       # mm above detected surface before moves
-R_GRIPPER_OFFSET  = 25
+R_GRIPPER_OFFSET  = 25       # degree of gripper offset
 
 
 def main():
@@ -53,11 +53,11 @@ def main():
         #     dbg = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR) if mask is not None else frame
 
         # build dashboard
-        dash_full = make_dashboard(tl=frame, tr=dbg, bl=depth_vis, br=None)
+        dash = make_dashboard(tl=frame, tr=dbg, bl=depth_vis, br=None, overall_scale=DISPLAY_SCALE)
         # dash = resize_for_display(dash_full, DISPLAY_SCALE) if dash_full is not None else None
 
-        if dash_full is not None:
-            cv2.imshow("Dashboard", dash_full)
+        if dash is not None:
+            cv2.imshow("Dashboard", dash)
 
         # user input
         key = cv2.waitKey(1) & 0xFF
@@ -85,13 +85,14 @@ def main():
 
         # raise to safe height above surface
         pickZ += Z_SAFETY_HEIGHT
-        pickR += R_GRIPPER_OFFSET
+        # pickR += R_GRIPPER_OFFSET
 
         # example drop target
-        targetX, targetY, targetZ, targetR = 150, 150, -75 + Z_SAFETY_HEIGHT, 0 + R_GRIPPER_OFFSET
+        targetX, targetY, targetZ, targetR = 150, 150, -75 + Z_SAFETY_HEIGHT, 0
 
-        robot.pickAndPlace(pickX, pickY, pickZ, pickR,
-                           targetX, targetY, targetZ, targetR)
+
+        # robot.pickAndPlace(pickX, pickY, -20, pickR,
+        #                    targetX, targetY, targetZ, targetR)
         print("[SEQUENCE]   Pick-and-place complete.")
         print("-----------------------------------Pick and Place Done-----------------------------")
     else:

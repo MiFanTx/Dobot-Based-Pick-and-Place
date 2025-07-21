@@ -28,13 +28,17 @@ class DoBotController:
         # self.last_idx = 0
         self.stop_event = threading.Event()
         self._emergency_thread = None
+        self._yaw_limit  = 150        # physical joint limit (‑150 … +150)
+        self._grip_off   = 25         # natural offset of gripper claws
+        self._flip_tol   = 15         # deg – how much “wiggle room” we accept
+
 
         # Connect and configure dobot
         self.dobotConnect()
 
-    # def __del__(self):
-    #     print("[ROBOT]      Object deleted")
-    #     self.dobotDisconnect()
+    def __del__(self):
+        print("[ROBOT]      Object deleted")
+        self.dobotDisconnect()
 
     # Connect to Dobot and set parameters
     def dobotConnect(self):
@@ -107,7 +111,7 @@ class DoBotController:
 
     # Move to home location
     def moveHome(self):
-        self.moveJump(self.homeX, self.homeY, self.homeZ, self.homeR)
+        self.moveLinear(self.homeX, self.homeY, self.homeZ, self.homeR)
         print("[ROBOT]      Moved to home")
 
     # Toggle suction cup
@@ -192,30 +196,31 @@ class DoBotController:
         dType.SetQueuedCmdClear(self.api)
         self.clear_and_check_alarms()
 
-        # objectR = self.select_gripper_angle(objectR)
-        # if objectR is None:
-        #     return
-        # targetR = self.select_gripper_angle(targetR)
-        # if targetR is None:
-        #     return
+        try:
+            oR = self.select_gripper_angle(objectR)
+            tR = self.select_gripper_angle(targetR)
+        except ValueError as e:
+            print(f"[ANGLE‑ERROR] {e}")
+            return False
+
         try:
             self.moveHome()
             self.get_current_pose()
 
             self.gripperOpen()
 
-            self.moveLinear(objectX, objectY, objectZ + 30, objectR)
-            self.moveLinear(objectX, objectY, objectZ, objectR)
+            self.moveLinear(objectX, objectY, objectZ + 30, oR)
+            self.moveLinear(objectX, objectY, objectZ, oR)
             self.get_current_pose()
             self.gripperClose()
-            self.moveLinear(objectX, objectY, objectZ + 30, objectR)
+            self.moveLinear(objectX, objectY, objectZ + 30, oR)
             # self.moveJump(objectX, objectY, objectZ, objectR)
 
-            self.moveLinear(targetX, targetY, targetZ + 30, targetR)
-            self.moveLinear(targetX, targetY, targetZ, targetR)
+            self.moveLinear(targetX, targetY, targetZ + 30, tR)
+            self.moveLinear(targetX, targetY, targetZ, tR)
             self.get_current_pose()
             self.gripperOpen()
-            self.moveLinear(targetX, targetY, targetZ + 30, targetR)
+            self.moveLinear(targetX, targetY, targetZ + 30, tR)
             # self.moveJump(targetX, targetY, targetZ, targetR)
 
             self.clear_and_check_alarms()
@@ -223,11 +228,13 @@ class DoBotController:
         except KeyboardInterrupt:
             self.emergency_stop()
             return
+        
+        return True
 
-    def select_gripper_angle(yaw_cam_deg: float,
-                         gripper_offset_deg: float = 25.0,
-                         r_limit_deg: float = 150.0,
-                         clip_tolerance_deg: float = 15.0):
+    def select_gripper_angle(self, yaw_cam_deg: float,
+                             limit: float = None,
+                             offset: float = None,
+                             flip_tolerance: float = None) -> float:
         """
         Map a vision‑reported yaw (marker X‑axis) to a Dobot R‑axis command.
 
@@ -235,25 +242,36 @@ class DoBotController:
             corrected_Rdeg  – angle to send to Dobot  (already includes +offset)
             None            – if no safe solution exists
         """
-        # 1) normalise yaw into [-180, 180)
-        yaw_norm = (yaw_cam_deg + 180.0) % 360.0 - 180.0   #  e.g. 200→ -160
-        # 2) two equivalent grasps: yaw_norm OR yaw_norm ± 180
-        candidates = [yaw_norm,
-                    yaw_norm - 180.0 if yaw_norm > 0 else yaw_norm + 180.0]
 
-        for raw in candidates:
-            cmd = raw + gripper_offset_deg          # add tool offset
-            if -r_limit_deg <= cmd <= r_limit_deg:  # inside limits already
-                return cmd
+        limit   = limit   if limit   is not None else self._yaw_limit
+        offset  = offset  if offset  is not None else self._grip_off
+        flip_tolerance = (flip_tolerance if flip_tolerance is not None
+                          else self._flip_tol)
 
-            # 3) auto‑clip to boundary if within tolerance
-            clipped = np.clip(cmd, -r_limit_deg, r_limit_deg)
-            if abs(cmd - clipped) <= clip_tolerance_deg:
-                return clipped
 
-        # 4) nothing worked
-        print(f"[ERROR]      Yaw {yaw_cam_deg:.1f}° cannot be achieved safely; aborting.")
-        return None
+        # # normalise camera yaw into (-180,180]
+        # yaw0 = (yaw_cam_deg + 180.0) % 360.0 - 180.0         # :contentReference[oaicite:1]{index=1}
+
+        # # two equivalent physical grasps: yaw0  OR  yaw0 ± 180
+        # raw_opts = [yaw0,
+        #             yaw0 + 180.0 if yaw0 < 0 else yaw0 - 180.0]
+
+        # for raw in raw_opts:
+        #     cmd = raw + offset                               # apply gripper skew first
+        #     if -limit <= cmd <= limit:                       # inside joint envelope
+        #         return cmd
+
+        # # try clipping to nearest boundary if the gap ≤ tolerance
+        # best = min(raw_opts, key=lambda r: abs((r + offset) - np.clip(r + offset, -limit, limit)))
+        # gap  = abs((best + offset) - np.clip(best + offset, -limit, limit))
+        # if gap <= flip_tolerance:
+        #     return float(np.clip(best + offset, -limit, limit))
+
+        # # nothing works
+        # raise ValueError(f"Yaw {yaw_cam_deg:.1f}° cannot be reached "
+        #                 f"within Dobot limit ±{limit}° (offset {offset}°).")
+
+        return yaw_cam_deg + offset
 
     # Emergency STOP 
     def emergency_stop(self):

@@ -61,10 +61,10 @@ class CameraController:
     def __init__(self,
                  squares_x: int = 7,
                  squares_y: int = 5,
-                 square_length: float = 0.03,    # m
+                 square_length: float = 0.028,    # m
                  camera_resolution=(1920, 1080),
                  framerate: int = 30,
-                 marker_length: float = 0.03     # m
+                 marker_length: float = 0.019     # m
                 #  # optional tiny ChArUco
                 #  charuco_squares_x: int = 5,
                 #  charuco_squares_y: int = 4,
@@ -166,6 +166,11 @@ class CameraController:
                 cv2.drawChessboardCorners(disp, self.pat_size, corners, True)
                 cv2.putText(disp, "Press 'c' to confirm", (20, 30),
                             cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0,255,0), 2)
+                pts = corners.reshape(-1, 2)
+                u, v = np.mean(np.append(pts[8:10], pts[14:16], axis=0), axis=0).astype(int)
+                cv2.line(disp, (u-10,v), (u+10,v), (0,0,255), 2)
+                cv2.line(disp, (u,v-10), (u,v+10), (0,0,255), 2)
+
             else:
                 cv2.putText(disp, "Detecting board...", (20,30),
                             cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0,0,255), 2)
@@ -185,9 +190,9 @@ class CameraController:
                 cv2.destroyWindow(win)
                 raise RuntimeError("Board calibration aborted")
 
-        # finds the center of the chessboard corners
+        # finds the center of center box of the chessboard
         pts = corners.reshape(-1, 2)
-        u, v = np.mean(pts, axis=0).astype(int)
+        u, v = np.mean(np.append(pts[8:10], pts[14:16], axis=0), axis=0).astype(int)
 
         R, _   = cv2.Rodrigues(rvec)
         self.R = R
@@ -201,7 +206,7 @@ class CameraController:
         Xb_raw = self.Rt @ (Xc - self.t)
 
         # measured chessboard center coordinates in robot frame
-        origin = np.array([0.225, 0.025, -0.075], dtype=np.float64)
+        origin = np.array([0.219, 0.026, -0.075], dtype=np.float64)
 
         offset = origin.copy()
         offset[0] = origin[0] - Xb_raw[0]
@@ -266,7 +271,7 @@ class CameraController:
 
         marker_corners = np.array(corners[idx], dtype=np.float32).reshape(-1, 2)
 
-        L = getattr(self, "marker_length", 0.03)  # meters
+        L = self.marker_length
         objp = np.array([[-L/2,  L/2, 0],
                          [ L/2,  L/2, 0],
                          [ L/2, -L/2, 0],
@@ -332,7 +337,7 @@ class CameraController:
 
         # get the yaw in robot frame
         R_obj_cam, _ = cv2.Rodrigues(rvec)
-        L = getattr(self, "marker_length", 0.03)
+        L = self.marker_length
         # get second marker corner point
         p2_cam = t_obj_cam + R_obj_cam[:,0] * L
         # get a 2d vector v in the positive x direction from origin
@@ -349,7 +354,7 @@ class CameraController:
         tx, ty, tz = self.offset
         x =  p_board[0] + tx
         y = -p_board[1] + ty
-        z =  p_board[2] + tz
+        z = -p_board[2] + tz
         return np.array([x, y, z], dtype=np.float64)
 
     def _cam_to_robot(self, p_cam: np.ndarray) -> np.ndarray:

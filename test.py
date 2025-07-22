@@ -11,7 +11,7 @@ from DoBotController import DoBotController
 # USER CONFIG  (EDIT THESE)
 # ------------------------------------------------------------------
 MARKER_ID         = 0        # Aruco marker ID
-MARKER_SIZE       = 0.028     # Actual length of marker in m
+MARKER_SIZE       = 0.014     # Actual length of marker in m
 DISPLAY_SCALE     = 0.5        # shrink dashboard to 50% of full size
 STABLE_COUNT      = 5        # n consecutive good frames before auto-pick
 # USE_PINK_FALLBACK = False    # fallback to pink detection if marker missing
@@ -42,15 +42,18 @@ def main():
 
     while True:
         try:
-            frame = detector.get_frame()
+            frame = detector.get_frame_color()
             depth_vis = detector.depth_model.get_depth_map(frame)
+            frame_depth = detector.get_frame_depth()
+            depth_cam = detector.depth_to_gray(frame_depth)
+
 
             center, coordinate, dbg = detector.detect_single_marker(frame, desired_id=MARKER_ID)
             print(center)
             print(coordinate)
             
             
-            dash = make_dashboard(tl=frame, tr=dbg, bl=depth_vis, br=None, overall_scale=DISPLAY_SCALE)
+            dash = make_dashboard(tl=frame, tr=dbg, bl=depth_vis, br=depth_cam, overall_scale=DISPLAY_SCALE)
             if dash is not None:
                 cv2.imshow("Dashboard", dash)
             key = cv2.waitKey(1) & 0xFF

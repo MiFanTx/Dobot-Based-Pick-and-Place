@@ -64,7 +64,7 @@ class CameraController:
                  square_length: float = 0.028,    # m
                  camera_resolution=(1920, 1080),
                  framerate: int = 30,
-                 marker_length: float = 0.019     # m
+                 marker_length: float = 0.014     # m
                 #  # optional tiny ChArUco
                 #  charuco_squares_x: int = 5,
                 #  charuco_squares_y: int = 4,
@@ -86,7 +86,14 @@ class CameraController:
                           camera_resolution[1],
                           rs.format.bgr8,
                           framerate)
+        cfg.enable_stream(rs.stream.depth,
+                          1280, 
+                          720, 
+                          rs.format.z16, 
+                          framerate)
+
         profile = self.pipeline.start(cfg)
+        self.colorizer = rs.colorizer()
 
         # camera intrinsics
         intr = profile.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics()
@@ -156,7 +163,7 @@ class CameraController:
 
         print("[CALIB]      Align the board in view. Press 'c' to capture calibration.")
         while True:
-            img = self.get_frame()
+            img = self.get_frame_color()
             gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
             found, corners = cv2.findChessboardCorners(
                 gray, self.pat_size,
@@ -227,7 +234,7 @@ class CameraController:
         cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
         print("[READY]      Place your object and press 's' to begin.")
         while True:
-            img = self.get_frame()
+            img = self.get_frame_color()
             cv2.putText(img, "Press 's' to start",
                         (50, 50), cv2.FONT_HERSHEY_SIMPLEX,
                         1.0, (0, 255, 0), 2)
@@ -240,10 +247,25 @@ class CameraController:
         print("-----------------------------------Program Started---------------------------------")
 
 
-    def get_frame(self):
+    def get_frame_color(self):
         frames = self.pipeline.wait_for_frames()
         return np.asanyarray(frames.get_color_frame().get_data())
 
+    def get_frame_depth(self):
+        frames = self.pipeline.wait_for_frames()
+        return np.asanyarray(frames.get_depth_frame().get_data())
+
+    def depth_to_gray(self, depth16):
+        # Mask invalid depth (zeros)
+        valid = depth16 > 0
+        vmin, vmax = np.percentile(depth16[valid], (2, 98))   # robust window
+        depth_clip = np.clip(depth16, vmin, vmax)
+
+        # Normalize to 0‑255
+        depth_norm = cv2.normalize(depth_clip, None, 0, 255, cv2.NORM_MINMAX)
+        depth8 = depth_norm.astype(np.uint8)
+        depth8 = cv2.bitwise_not(depth8)
+        return depth8
 
     # -----------------------------------------------------------------------
     # ArUco detection (single marker) -- primary object pose path

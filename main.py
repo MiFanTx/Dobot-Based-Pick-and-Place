@@ -41,8 +41,9 @@ def main():
     last_coord  = None
 
     while True:
-        frame = detector.get_frame()
+        frame = detector.get_frame_color()
         depth_vis = detector.depth_model.get_depth_map(frame)
+        depth_cam = detector.get_frame_depth()
 
         # detect ArUco marker
         center, coordinate, dbg = detector.detect_single_marker(frame, desired_id=MARKER_ID)
@@ -53,7 +54,7 @@ def main():
         #     dbg = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR) if mask is not None else frame
 
         # build dashboard
-        dash = make_dashboard(tl=frame, tr=dbg, bl=depth_vis, br=None, overall_scale=DISPLAY_SCALE)
+        dash = make_dashboard(tl=frame, tr=dbg, bl=depth_vis, br=depth_cam, overall_scale=DISPLAY_SCALE)
         # dash = resize_for_display(dash_full, DISPLAY_SCALE) if dash_full is not None else None
 
         if dash is not None:

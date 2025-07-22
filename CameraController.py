@@ -62,7 +62,7 @@ class CameraController:
                  squares_x: int = 7,
                  squares_y: int = 5,
                  square_length: float = 0.028,    # m
-                 camera_resolution=(1920, 1080),
+                 camera_resolution=(1280, 720),
                  framerate: int = 30,
                  marker_length: float = 0.014     # m
                 #  # optional tiny ChArUco

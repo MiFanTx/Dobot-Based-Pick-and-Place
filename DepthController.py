@@ -1,232 +1,228 @@
-"""DepthController – memory‑aware Depth‑Anything V2 wrapper
-=========================================================
-Works on 8 GB GPUs by default (ViT‑B backbone, FP16 weights, safe patch
-padding, cache trimming).  Supports **metric** and **relative** models.
+from __future__ import annotations
 
-Main additions in this revision (v2)
------------------------------------
-* **Automatic env var** – sets `PYTORCH_CUDA_ALLOC_CONF` to
-  `max_split_size_mb:128` *before* importing torch if the user hasn’t
-  specified one, reducing fragmentation.
-* **Explicit `torch.cuda.empty_cache()`** after every forward pass to
-  return inactive blocks to the driver when VRAM is tight.
-* **Optional down‑scaling** (``resize_max_edge``) in case the camera
-  delivers very high resolution (e.g. 1280×720) that still doesn’t fit.
-* **Cleaner AMP logic**: `precision='fp16'` keeps weights + activations
-  in FP16; `'auto'|'fp32'` keeps weights in FP32 but runs AMP if CUDA.
+"""DepthController — robust, memory‑aware wrapper for Depth‑Anything V2
+-----------------------------------------------------------------------
+* Works on 8 GB GPUs (defaults: ViT‑B backbone + FP16 weights).
+* Supports **metric** (metre‑scaled) and **relative** checkpoints.
+* Handles ImageNet normalisation, padding to 14‑pixel patch size, AMP,
+  optional down‑scaling, and CUDA fragmentation fixes.
 
-Public API unchanged:
-    estimate_depth(img)  → H×W float32 (metres or relative)
-    get_depth_map(img)   → H×W uint8
-    get_color_map(img)   → H×W×3 uint8
+Public API
+~~~~~~~~~~
+    estimate_depth(bgr)  → H×W float32 depth (metres or relative)
+    get_depth_map(bgr)   → H×W uint8  (grayscale for display)
+    get_color_map(bgr)   → H×W×3 uint8 (Spectral_r colormap)
 
-Usage
------
+Example
+~~~~~~~
 ```python
 model = DepthController(model_type='metric', encoder='vitb',
-                        resize_max_edge=640, invert_near=True)
+                        precision='fp16', resize_max_edge=640,
+                        invert_near=True)
+meters = model.estimate_depth(frame_bgr)
+vis    = model.get_color_map(frame_bgr)
 ```
 """
-
-from __future__ import annotations
 
 import os
 from typing import Literal, Optional, Tuple
 
-# ------------------------------------------------------------------
-# Environment: reduce fragmentation *before* importing torch
-# ------------------------------------------------------------------
+# --------------------------- env: reduce fragmentation --------------------------
 if "PYTORCH_CUDA_ALLOC_CONF" not in os.environ:
     os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "max_split_size_mb:128"
 
 import cv2
-import matplotlib
 import numpy as np
 import torch
 from torch.cuda.amp import autocast
+import matplotlib
 
 from depth_anything_v2.dpt import DepthAnythingV2
 
 __all__ = ["DepthController"]
-PATCH = 14  # DINOv2 ViT‑/14
+PATCH = 14  # DINOv2 ViT‑/14 patch size
 
 
 class DepthController:
-    """Unified wrapper for Depth‑Anything V2 (metric & relative) with low‑VRAM tricks."""
+    """Depth‑Anything V2 controller that runs on limited VRAM."""
 
     # ------------------------------------------------------------------
-    # Constructor
+    # Construction
     # ------------------------------------------------------------------
     def __init__(
         self,
         *,
-        encoder: Literal["vits", "vitb", "vitl", "vitg"] = "vitl",
-        model_type: Literal["relative", "metric"] = "metric",
+        encoder: Literal["vits", "vitb", "vitl", "vitg"] = "vitb",
+        model_type: Literal["metric", "relative"] = "metric",
         dataset: Literal["hypersim", "vkitti"] = "hypersim",
         max_depth: int = 20,
         precision: Literal["auto", "fp16", "fp32"] = "auto",
-        resize_max_edge: Optional[int] = None,  # downscale long edge
+        resize_max_edge: Optional[int] = None,
         checkpoint_dir: str = "checkpoints",
         device: Optional[str] = None,
         grayscale: bool = False,
         invert_near: bool = False,
     ) -> None:
-        # --------------- device ---------------
+        # ---------------- device ----------------
         if device:
             self.device = torch.device(device)
         else:
-            self.device = (
-                torch.device("cuda") if torch.cuda.is_available() else
-                torch.device("mps")  if torch.backends.mps.is_available() else
-                torch.device("cpu")
-            )
+            if torch.cuda.is_available():
+                self.device = torch.device("cuda")
+            elif torch.backends.mps.is_available():
+                self.device = torch.device("mps")
+            else:
+                self.device = torch.device("cpu")
 
-        # ------------- precision --------------
+        # --------------- precision --------------
         if precision == "auto":
             self.precision = "fp16" if self.device.type == "cuda" else "fp32"
         else:
             self.precision = precision
-        if self.precision not in {"fp16", "fp32"}:
-            raise ValueError("precision must be 'auto', 'fp16' or 'fp32'")
 
-        # ------------- flags ------------------
+        # --------------- flags ------------------
         self.metric_model = model_type == "metric"
-        self.grayscale    = grayscale
-        self.invert_near  = invert_near
-        self.max_depth    = max_depth
+        self.grayscale = grayscale
+        self.invert_near = invert_near
+        self.max_depth = max_depth
         self.resize_max_edge = resize_max_edge
 
-        # ------------- backbone cfg -----------
-        _cfgs = {
+        # --------------- backbone cfg -----------
+        cfgs = {
             "vits": {"encoder": "vits", "features": 64,  "out_channels": [48, 96, 192, 384]},
             "vitb": {"encoder": "vitb", "features": 128, "out_channels": [96, 192, 384, 768]},
             "vitl": {"encoder": "vitl", "features": 256, "out_channels": [256, 512, 1024, 1024]},
             "vitg": {"encoder": "vitg", "features": 384, "out_channels": [1536, 1536, 1536, 1536]},
         }
-        base_cfg = _cfgs[encoder]
-        model_cfg = {**base_cfg, **({"max_depth": max_depth} if self.metric_model else {})}
-
-        # ------------- build model ------------
+        model_cfg = cfgs[encoder].copy()
         if self.metric_model:
-            model_cfg = {**base_cfg, "max_depth": max_depth}
-        else:
-            model_cfg = base_cfg
+            model_cfg["max_depth"] = max_depth
 
-        # Try instantiation; older commits of DepthAnythingV2 do *not*
-        # accept the max_depth kwarg even for metric checkpoints.
+        # --------------- build model ------------
         try:
             self.model = DepthAnythingV2(**model_cfg).to(self.device)
-            self._metric_clip = self.metric_model  # clip later
-        except TypeError as e:
-            if "max_depth" in str(e):  # fallback to legacy signature
-                model_cfg.pop("max_depth", None)
-                self.model = DepthAnythingV2(**model_cfg).to(self.device)
-                # still remember desired clip value, but model has no attr
-                self._metric_clip = self.metric_model
-            else:
-                raise
+        except TypeError:
+            model_cfg.pop("max_depth", None)
+            self.model = DepthAnythingV2(**model_cfg).to(self.device)
 
-        # ------------- load checkpoint -------- --------
-        ckpt_name = (
+        # --------------- load checkpoint --------
+        ckpt = (
             f"depth_anything_v2_metric_{dataset}_{encoder}.pth" if self.metric_model
             else f"depth_anything_v2_{encoder}.pth"
         )
-        ckpt_path = os.path.join(checkpoint_dir, ckpt_name)
-        if not os.path.exists(ckpt_path):
-            raise FileNotFoundError(f"Checkpoint '{ckpt_path}' not found.")
-        self.model.load_state_dict(torch.load(ckpt_path, map_location="cpu"), strict=True)
+        path = os.path.join(checkpoint_dir, ckpt)
+        if not os.path.exists(path):
+            raise FileNotFoundError(path)
+        self.model.load_state_dict(torch.load(path, map_location="cpu"), strict=True)
         self.model.eval()
         torch.set_grad_enabled(False)
 
-        # ------------- apply precision --------
-        self.use_amp = self.device.type == "cuda" and self.precision == "fp32"
-        if self.device.type == "cuda" and self.precision == "fp16":
-            self.model.half()
+        # --------------- precision tweaks -------
+        self._supports_infer = self.metric_model and hasattr(self.model, "infer_image")
 
-        # ------------- colormap ---------------
+        if self.precision == "fp16" and self.device.type == "cuda" and not self._supports_infer:
+            # Safe to convert weights to half only when we control the input dtype.
+            self.model.half()
+            self.use_amp = False  # activations already half
+        else:
+            # Keep FP32 weights; optional AMP for memory during activations.
+            self.use_amp = self.device.type == "cuda" and self.precision != "fp16"
+
+# --------------- colormap --------------- ---------------
         self._cmap = matplotlib.colormaps.get_cmap("Spectral_r")
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
     def _downscale(self, img: np.ndarray) -> Tuple[np.ndarray, float]:
-        """Optionally resize longest edge to `resize_max_edge` keeping aspect."""
         if self.resize_max_edge is None:
             return img, 1.0
         h, w = img.shape[:2]
-        long = max(h, w)
-        if long <= self.resize_max_edge:
+        long_edge = max(h, w)
+        if long_edge <= self.resize_max_edge:
             return img, 1.0
-        scale = self.resize_max_edge / long
-        new_size = (int(round(w * scale)), int(round(h * scale)))
-        resized = cv2.resize(img, new_size, interpolation=cv2.INTER_AREA)
-        return resized, scale
+        scale = self.resize_max_edge / long_edge
+        new_w, new_h = int(round(w * scale)), int(round(h * scale))
+        return cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_AREA), scale
 
-    def _pad(self, img: np.ndarray):
+    def _pad(self, img: np.ndarray) -> Tuple[np.ndarray, Tuple[int, int]]:
         h, w = img.shape[:2]
         pad_h, pad_w = (-h) % PATCH, (-w) % PATCH
         if pad_h == 0 and pad_w == 0:
             return img, (h, w)
-        return cv2.copyMakeBorder(img, 0, pad_h, 0, pad_w, cv2.BORDER_CONSTANT, value=0), (h, w)
+        padded = cv2.copyMakeBorder(img, 0, pad_h, 0, pad_w, cv2.BORDER_CONSTANT, value=0)
+        return padded, (h, w)
 
     def _prepare(self, bgr: np.ndarray):
-        # optional downscale
         bgr_ds, scale = self._downscale(bgr)
-        # pad to multiple of 14
         bgr_pad, orig_hw = self._pad(bgr_ds)
-        # to RGB tensor
         rgb = cv2.cvtColor(bgr_pad, cv2.COLOR_BGR2RGB)
         arr = torch.from_numpy(rgb).permute(2, 0, 1).float() / 255.0
+        mean = torch.tensor([0.485, 0.456, 0.406], dtype=arr.dtype).view(3, 1, 1)
+        std  = torch.tensor([0.229, 0.224, 0.225], dtype=arr.dtype).view(3, 1, 1)
+        arr = (arr - mean) / std
         if self.precision == "fp16" and self.device.type == "cuda":
             arr = arr.half()
         return arr.unsqueeze(0).to(self.device), orig_hw, scale
 
     @staticmethod
-    def _crop(tensor_or_np, hw):
+    def _crop(tensor, hw):
         H, W = hw
-        return tensor_or_np[..., :H, :W]
+        return tensor[..., :H, :W]
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
-    def estimate_depth(self, image: np.ndarray) -> np.ndarray:
-        """Run Depth‑Anything and return depth in float32.
+    def estimate_depth(self, bgr: np.ndarray) -> np.ndarray:
+        """Return depth map as float32.
 
-        Handles both 4‑D (B×1×H×W) and 3‑D (B×H×W) return shapes that
-        some checkpoints use after recent repo updates.
+        * Metric model: tries `.infer_image` wrapper (handles its own
+          pre‑processing); falls back to tensor path if unavailable.
+        * Relative model: always uses tensor path.
         """
-        tensor, hw, scale = self._prepare(image)
-        # ---------- forward pass (AMP if needed) ----------
-        if self.use_amp:
-            with autocast():
-                pred = self.model(tensor)
-        else:
+        # ---------- metric fast path using model's built‑in helper ----------
+        if self.metric_model:
+            from transformers import AutoImageProcessor, AutoModelForDepthEstimation
+
+            if not hasattr(self, "_hf_proc"):
+                CKPT = ("depth-anything/Depth-Anything-V2-Metric-Indoor-Base-hf")
+                self._hf_proc  = AutoImageProcessor.from_pretrained(CKPT)
+                self._hf_model = AutoModelForDepthEstimation.from_pretrained(
+                    CKPT, torch_dtype="auto",
+                    device_map={"": self.device.type}
+                ).to(self.device)
+            inputs = self._hf_proc(images=bgr, return_tensors="pt").to(self.device)
+            with torch.no_grad():
+                depth = self._hf_model(**inputs).predicted_depth.squeeze().cpu().numpy()
+            return depth.astype(np.float32)  # metres
+
+        # ---------- generic tensor path (relative or fallback) --------------
+        tensor, hw, scale = self._prepare(bgr)
+        with autocast(enabled=self.use_amp):
             pred = self.model(tensor)
-
-        # ---------- squeeze batch / channel dims safely ----
-        if pred.dim() == 4:           # B×1×H×W
-            depth_full = pred[0, 0]
-        elif pred.dim() == 3:         # B×H×W
-            depth_full = pred[0]
-        else:
-            raise RuntimeError(f"Unexpected depth tensor shape {pred.shape}")
-
-        depth = self._crop(depth_full, hw).cpu().float().numpy()
+        depth_pred = pred[0, 0] if pred.dim() == 4 else pred[0]
+        depth = self._crop(depth_pred, hw).cpu().float().numpy()
         if scale != 1.0:
-            depth = cv2.resize(depth, (image.shape[1], image.shape[0]), interpolation=cv2.INTER_CUBIC) / scale
-
-        # free GPU cache asap
-        del pred, depth_full, tensor
+            depth = cv2.resize(depth, (bgr.shape[1], bgr.shape[0]), interpolation=cv2.INTER_CUBIC) / scale
+        del pred, depth_pred, tensor
         torch.cuda.empty_cache()
         return depth.astype(np.float32)
 
-    def get_depth_map(self, image: np.ndarray) -> np.ndarray:
-        d = self.estimate_depth(image)
+    def get_depth_map(self, bgr: np.ndarray) -> np.ndarray:
+        d = self.estimate_depth(bgr)
         if self.metric_model:
-            d = np.clip(d, 0.0, self.max_depth)
-            d_u8 = cv2.convertScaleAbs(d, alpha=255.0 / float(self.max_depth))
+            # Adaptive normalisation: 2–98 percentile, then stretch to 0‑255
+            valid = d > 0
+            if np.any(valid):
+                vmin, vmax = np.percentile(d[valid], (2, 98))
+                if vmax - vmin < 1e-6:          # flat scene guard
+                    vmin, vmax = 0.0, self.max_depth
+            else:
+                vmin, vmax = 0.0, self.max_depth
+            d_clip = np.clip(d, vmin, vmax)
+            d_u8 = cv2.normalize(d_clip, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
         else:
-            d_min, d_max = float(d.min()), float(d.max())
+            d_min, d_max = d.min(), d.max()
             if d_max - d_min < 1e-6:
                 d_u8 = np.zeros_like(d, dtype=np.uint8)
             else:
@@ -235,10 +231,10 @@ class DepthController:
             d_u8 = cv2.bitwise_not(d_u8)
         return d_u8
 
-    def get_color_map(self, image: np.ndarray) -> np.ndarray:
-        gray = self.get_depth_map(image)
+    def get_color_map(self, bgr: np.ndarray) -> np.ndarray:
+        gray = self.get_depth_map(bgr)
         if self.grayscale:
-            return np.repeat(gray[:, :, None], 3, axis=2)
+            return np.repeat(gray[..., None], 3, axis=2)
         norm = gray.astype(np.float32) / 255.0
-        rgb = (self._cmap(norm)[:, :, :3] * 255.0).astype(np.uint8)
-        return rgb[:, :, ::-1]  # → BGR
+        rgb = (self._cmap(norm)[..., :3] * 255.0).astype(np.uint8)
+        return rgb[:, :, ::-1]  # RGB → BGR

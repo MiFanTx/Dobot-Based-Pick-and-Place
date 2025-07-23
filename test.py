@@ -47,7 +47,6 @@ def main():
             frame_depth = detector.get_frame_depth()
             depth_cam = detector.depth_to_gray(frame_depth)
 
-
             center, coordinate, dbg = detector.detect_single_marker(frame, desired_id=MARKER_ID)
             print(center)
             print(coordinate)

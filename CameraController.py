@@ -104,6 +104,9 @@ class CameraController:
 
         # monocular depth model
         self.depth_model = DepthController(encoder='vitl',
+                                           model_type='metric',
+                                           dataset='hypersim',
+                                           invert_near=False,
                                            checkpoint_dir='checkpoints',
                                            grayscale=False)
 
@@ -264,7 +267,7 @@ class CameraController:
         # Normalize to 0‑255
         depth_norm = cv2.normalize(depth_clip, None, 0, 255, cv2.NORM_MINMAX)
         depth8 = depth_norm.astype(np.uint8)
-        depth8 = cv2.bitwise_not(depth8)
+        # depth8 = cv2.bitwise_not(depth8)
         return depth8
 
     # -----------------------------------------------------------------------

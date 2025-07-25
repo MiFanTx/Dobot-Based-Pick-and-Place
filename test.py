@@ -47,12 +47,12 @@ def main():
             frame_depth = detector.get_frame_depth()
             depth_cam = detector.depth_to_gray(frame_depth)
 
-            center, coordinate, dbg = detector.detect_single_marker(frame, desired_id=MARKER_ID)
-            print(center)
-            print(coordinate)
+            center_marker, coordinate_marker, view_marker = detector.detect_single_marker(frame, desired_id=MARKER_ID)
+            center_object, coordinate_object, view_object = detector.detect_object_pose(frame, detector.get_frame_depth(), bbox=None)
+            print(f"object center:{center_object}, object coordinate:{coordinate_object}")
             
             
-            dash = make_dashboard(tl=frame, tr=dbg, bl=depth_vis, br=depth_cam, overall_scale=DISPLAY_SCALE)
+            dash = make_dashboard(tl=view_marker, tr=view_object, bl=depth_vis, br=depth_cam, overall_scale=DISPLAY_SCALE)
             if dash is not None:
                 cv2.imshow("Dashboard", dash)
             key = cv2.waitKey(1) & 0xFF

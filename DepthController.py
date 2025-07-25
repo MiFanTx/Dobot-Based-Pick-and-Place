@@ -52,7 +52,7 @@ class DepthController:
     def __init__(
         self,
         *,
-        encoder: Literal["vits", "vitb", "vitl", "vitg"] = "vitb",
+        encoder: Literal["vits", "vitb", "vitl", "vitg"] = "vitl",
         model_type: Literal["metric", "relative"] = "metric",
         dataset: Literal["hypersim", "vkitti"] = "hypersim",
         max_depth: int = 20,

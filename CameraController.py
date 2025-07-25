@@ -4,6 +4,7 @@ import numpy as np
 import pyrealsense2 as rs
 
 from DepthController import DepthController
+from FoundationPoseClient import FoundationPoseClient
 
 
 # ---------------------------------------------------------------------------
@@ -109,6 +110,8 @@ class CameraController:
                                            invert_near=False,
                                            checkpoint_dir='checkpoints',
                                            grayscale=False)
+
+        self.fp = FoundationPoseClient()
 
         # ArUco dictionary & params
         self.aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
@@ -306,6 +309,41 @@ class CameraController:
             return None, None, dbg
 
         return self._pose_to_robot(rvec, tvec, dbg)
+
+    # -----------------------------------------------------------
+    # NEW: Model-based pose from FoundationPose
+    # -----------------------------------------------------------
+    def detect_object_pose(self, rgb, depth16, bbox=None):
+        """
+        Returns:
+            center_px  – 2-tuple int
+            [x_mm, y_mm, z_mm, yaw_deg] in robot frame
+            dbg        – BGR image with axes
+        """
+        R_obj_cam, t_obj_cam = self.fp.estimate(rgb, depth16, bbox)
+
+        # draw axes for visualisation
+        dbg = rgb.copy()
+        cv2.drawFrameAxes(dbg, self.K, self.D,
+                          cv2.Rodrigues(R_obj_cam)[0], t_obj_cam.reshape(3,1),
+                          0.02)
+
+        p_obj_robot_m = self._cam_to_robot(t_obj_cam)
+        x_mm, y_mm, z_mm = (p_obj_robot_m * 1e3).tolist()
+
+        # mimic your ArUco yaw computation
+        L = 0.04  # virtual “marker” size (m); any small number works
+        p2_cam = t_obj_cam + R_obj_cam[:, 0] * L            # x-axis tip
+        v = self._cam_to_robot(p2_cam) - p_obj_robot_m
+        yaw_deg = float(np.degrees(np.arctan2(v[1], v[0])))
+
+        cen_px, _ = cv2.projectPoints(np.zeros((1,3), np.float32),
+                                      cv2.Rodrigues(R_obj_cam)[0],
+                                      t_obj_cam.reshape(3,1),
+                                      self.K, self.D)
+        center_px = tuple(cen_px.reshape(2).astype(int))
+
+        return center_px, [x_mm, y_mm, z_mm, yaw_deg], dbg
 
 
     # def detect_charuco(self, img):

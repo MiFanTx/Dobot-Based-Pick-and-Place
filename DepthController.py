@@ -32,10 +32,10 @@ if "PYTORCH_CUDA_ALLOC_CONF" not in os.environ:
     os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "max_split_size_mb:128"
 
 import cv2
+import matplotlib
 import numpy as np
 import torch
 from torch.cuda.amp import autocast
-import matplotlib
 
 from depth_anything_v2.dpt import DepthAnythingV2
 
@@ -44,11 +44,7 @@ PATCH = 14  # DINOv2 ViT‑/14 patch size
 
 
 class DepthController:
-    """Depth‑Anything V2 controller that runs on limited VRAM."""
 
-    # ------------------------------------------------------------------
-    # Construction
-    # ------------------------------------------------------------------
     def __init__(
         self,
         *,
@@ -127,13 +123,8 @@ class DepthController:
         else:
             # Keep FP32 weights; optional AMP for memory during activations.
             self.use_amp = self.device.type == "cuda" and self.precision != "fp16"
-
-# --------------- colormap --------------- ---------------
         self._cmap = matplotlib.colormaps.get_cmap("Spectral_r")
 
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
     def _downscale(self, img: np.ndarray) -> Tuple[np.ndarray, float]:
         if self.resize_max_edge is None:
             return img, 1.0
@@ -182,7 +173,8 @@ class DepthController:
         """
         # ---------- metric fast path using model's built‑in helper ----------
         if self.metric_model:
-            from transformers import AutoImageProcessor, AutoModelForDepthEstimation
+            from transformers import (AutoImageProcessor,
+                                      AutoModelForDepthEstimation)
 
             if not hasattr(self, "_hf_proc"):
                 CKPT = ("depth-anything/Depth-Anything-V2-Metric-Indoor-Base-hf")

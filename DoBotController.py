@@ -52,7 +52,6 @@ class DoBotController:
                 print("[ROBOT]      Connected successfully")
 
                 dType.SetQueuedCmdClear(self.api)
-                # dType.ClearAllAlarmsState(self.api)
                 self.clear_and_check_alarms()
                 
                 print("[ROBOT]      Configuring motion params")
@@ -88,14 +87,6 @@ class DoBotController:
             self.connected = False
         print("[ROBOT]      Dobot disconnected")
 
-    # # Return true if task is still running
-    # def taskStatus(self):
-    #     if self.stop_event.is_set():
-    #         return False
-    #     current_idx = dType.GetQueuedCmdCurrentIndex(self.api)[0]
-    #     print(f"last index:{self.last_idx}, current index:{current_idx}")
-    #     return current_idx < self.last_idx
-
     def get_current_pose(self):
         pose = dType.Pose()
         pose = dType.GetPose(self.api)
@@ -128,20 +119,12 @@ class DoBotController:
         dType.SetWAITCmd(self.api, waitTime=1, isQueued=0)  # 2 s delay
         state = dType.GetEndEffectorGripper(self.api)[0]
         print(f"[GRIPPER]    Open {'✔' if state==0 else '✘'}")
-        # if (dType.GetEndEffectorGripper(self.api)[0] == 0):
-        #     print("Gripper opened successfully")
-        # else:
-        #     print("Failed to open gripper")
 
     def gripperClose(self):
         dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = True, isQueued = 1)
         dType.SetWAITCmd(self.api, waitTime=1, isQueued=0)  # 2 s delay
         state = dType.GetEndEffectorGripper(self.api)[0]
         print(f"[GRIPPER]    Close {'✔' if state==1 else '✘'}")
-        # if (dType.GetEndEffectorGripper(self.api)[0] == 1):
-        #     print("Gripper closed successfully")
-        # else:
-        #     print("Failed to close gripper")
 
 
     def gripperOff(self):
@@ -149,10 +132,6 @@ class DoBotController:
         dType.SetWAITCmd(self.api, waitTime=1, isQueued=0)  # 2 s delay
         state = dType.GetEndEffectorGripper(self.api)[0]
         print(f"[GRIPPER]    Off   {'✔' if state==0 else '✘'}")
-        # if (dType.GetEndEffectorGripper(self.api)[0] == 0):
-        #     print("Gripper turned off successfully")
-        # else:
-        #     print("Failed to turn off gripper")
 
     # Jump move based on x, y, z and r
     def moveJump(self, x, y, z, r):
@@ -166,30 +145,6 @@ class DoBotController:
     def moveLinear(self, x, y, z, r):
         dType.SetPTPCmdEx(self.api, dType.PTPMode.PTPMOVLXYZMode, x, y, z, r, isQueued = 1)
 
-    # def pickAndPlace(self, objectX, objectY, objectZ, targetX, targetY, targetZ):
-    #     print("Start pick and place")
-    #     # dType.SetQueuedCmdStartDownload(self.api, totalLoop=1, linePerLoop=5)
-
-    #     last_idx = self.moveJump(objectX, objectY, objectZ, 0)[0]
-    #     last_idx = self.suctionToggle()[0]
-    #     last_idx = self.moveJump(targetX, targetY, targetZ, 0)[0]
-    #     last_idx = self.suctionToggle()[0]
-    #     last_idx = self.moveHome()[0]
-
-    #     self.last_idx = last_idx
-    #     # dType.SetQueuedCmdStopDownload(self. api)
-    #     dType.SetQueuedCmdStartExec(self.api)
-    #     try:
-    #         while self.taskStatus():
-    #             time.sleep(0.05)
-    #     except KeyboardInterrupt:
-    #         print("KeyboardInterrupt caught; triggering emergency stop")
-    #         self.emergency_stop()
-    #     dType.SetQueuedCmdStopExec(self.api)
-    #     print("motion finished")
-    #     self.last_idx = last_idx
-    #     return last_idx
-
     def pickAndPlace(self, objectX, objectY, objectZ, objectR,
                            targetX, targetY, targetZ, targetR):
         # 1) Clear any stale state/alarms
@@ -200,7 +155,7 @@ class DoBotController:
             oR = self.select_gripper_angle(objectR)
             tR = self.select_gripper_angle(targetR)
         except ValueError as e:
-            print(f"[ANGLE‑ERROR] {e}")
+            print(f"[ANGLE ERROR] {e}")
             return False
 
         try:
@@ -214,14 +169,12 @@ class DoBotController:
             self.get_current_pose()
             self.gripperClose()
             self.moveLinear(objectX, objectY, objectZ + 30, oR)
-            # self.moveJump(objectX, objectY, objectZ, objectR)
 
             self.moveLinear(targetX, targetY, targetZ + 30, tR)
             self.moveLinear(targetX, targetY, targetZ, tR)
             self.get_current_pose()
             self.gripperOpen()
             self.moveLinear(targetX, targetY, targetZ + 30, tR)
-            # self.moveJump(targetX, targetY, targetZ, targetR)
 
             self.clear_and_check_alarms()
 
@@ -231,47 +184,23 @@ class DoBotController:
         
         return True
 
-    def select_gripper_angle(self, yaw_cam_deg: float,
-                             limit: float = None,
-                             offset: float = None,
-                             flip_tolerance: float = None) -> float:
-        """
-        Map a vision‑reported yaw (marker X‑axis) to a Dobot R‑axis command.
+    def select_gripper_angle(self, yaw_cam_deg, limit=None, offset=None, flip_tolerance=None):
+        limit   = self._yaw_limit if limit  is None else limit
+        offset  = self._grip_off  if offset is None else offset
+        flip_tolerance = self._flip_tol if flip_tolerance is None else flip_tolerance
 
-        Returns:
-            corrected_Rdeg  – angle to send to Dobot  (already includes +offset)
-            None            – if no safe solution exists
-        """
+        yaw0 = (yaw_cam_deg + 180.0) % 360.0 - 180.0
+        opts = [yaw0, yaw0 - 180.0 if yaw0 > 0 else yaw0 + 180.0]
+        for raw in opts:
+            cmd = raw + offset
+            if -limit <= cmd <= limit:
+                return float(cmd)
+        best = min(opts, key=lambda r: abs((r + offset) - np.clip(r + offset, -limit, limit)))
+        gap  = abs((best + offset) - np.clip(best + offset, -limit, limit))
+        if gap <= flip_tolerance:
+            return float(np.clip(best + offset, -limit, limit))
+        raise ValueError(f"Yaw {yaw_cam_deg:.1f}° cannot be reached within ±{limit}° (offset {offset}°).")
 
-        limit   = limit   if limit   is not None else self._yaw_limit
-        offset  = offset  if offset  is not None else self._grip_off
-        flip_tolerance = (flip_tolerance if flip_tolerance is not None
-                          else self._flip_tol)
-
-
-        # # normalise camera yaw into (-180,180]
-        # yaw0 = (yaw_cam_deg + 180.0) % 360.0 - 180.0         # :contentReference[oaicite:1]{index=1}
-
-        # # two equivalent physical grasps: yaw0  OR  yaw0 ± 180
-        # raw_opts = [yaw0,
-        #             yaw0 + 180.0 if yaw0 < 0 else yaw0 - 180.0]
-
-        # for raw in raw_opts:
-        #     cmd = raw + offset                               # apply gripper skew first
-        #     if -limit <= cmd <= limit:                       # inside joint envelope
-        #         return cmd
-
-        # # try clipping to nearest boundary if the gap ≤ tolerance
-        # best = min(raw_opts, key=lambda r: abs((r + offset) - np.clip(r + offset, -limit, limit)))
-        # gap  = abs((best + offset) - np.clip(best + offset, -limit, limit))
-        # if gap <= flip_tolerance:
-        #     return float(np.clip(best + offset, -limit, limit))
-
-        # # nothing works
-        # raise ValueError(f"Yaw {yaw_cam_deg:.1f}° cannot be reached "
-        #                 f"within Dobot limit ±{limit}° (offset {offset}°).")
-
-        return yaw_cam_deg + offset
 
     # Emergency STOP 
     def emergency_stop(self):

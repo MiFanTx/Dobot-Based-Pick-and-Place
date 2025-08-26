@@ -42,19 +42,21 @@ def main():
 
     while True:
         try:
-            frame = detector.get_frame_color()
-            depth_vis = detector.depth_model.get_depth_map(frame)
-            frame_depth = detector.get_frame_depth()
-            depth_cam = detector.depth_to_gray(frame_depth)
+            # frame = detector.get_frame_color()
+            rgb, depth16 = detector.get_aligned_frames()
 
-            center_marker, coordinate_marker, view_marker = detector.detect_single_marker(frame, desired_id=MARKER_ID)
-            center_object, coordinate_object, view_object = detector.detect_object_pose(frame, detector.get_frame_depth(), bbox=None)
-            print(f"object center:{center_object}, object coordinate:{coordinate_object}")
+            # depth_vis = detector.depth_model.get_depth_map(rgb)
+            # frame_depth = detector.get_frame_depth()
+            depth_cam = detector.depth_to_gray(depth16)
+
+            center_marker, coordinate_marker, view_marker = detector.detect_single_marker(rgb, desired_id=MARKER_ID)
+            # center_object, coordinate_object, view_object = detector.detect_object_pose(rgb, detector.get_frame_depth(), bbox=None)
+            # print(f"object center:{center_object}, object coordinate:{coordinate_object}")
             
             
-            dash = make_dashboard(tl=view_marker, tr=view_object, bl=depth_vis, br=depth_cam, overall_scale=DISPLAY_SCALE)
+            dash = make_dashboard(tl=view_marker, tr=None, bl=None, br=None, overall_scale=DISPLAY_SCALE)
             if dash is not None:
-                cv2.imshow("Dashboard", dash)
+                cv2.imshow("Dashboard", view_marker)
             key = cv2.waitKey(1) & 0xFF
             if key == ord('q') or key == 27:  # ESC
                 break

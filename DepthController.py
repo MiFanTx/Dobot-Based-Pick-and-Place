@@ -1,17 +1,17 @@
 from __future__ import annotations
 
-"""DepthController — robust, memory‑aware wrapper for Depth‑Anything V2
+"""DepthController — robust, memory -aware wrapper for Depth -Anything  V2
 -----------------------------------------------------------------------
-* Works on 8 GB GPUs (defaults: ViT‑B backbone + FP16 weights).
-* Supports **metric** (metre‑scaled) and **relative** checkpoints.
-* Handles ImageNet normalisation, padding to 14‑pixel patch size, AMP,
-  optional down‑scaling, and CUDA fragmentation fixes.
+* Works on 8  GB GPUs (defaults: ViT -B backbone + FP16 weights).
+* Supports **metric** (metre -scaled) and **relative** checkpoints.
+* Handles ImageNet normalisation, padding to 14 -pixel patch size, AMP,
+  optional down -scaling, and CUDA fragmentation fixes.
 
 Public API
 ~~~~~~~~~~
-    estimate_depth(bgr)  → H×W float32 depth (metres or relative)
-    get_depth_map(bgr)   → H×W uint8  (grayscale for display)
-    get_color_map(bgr)   → H×W×3 uint8 (Spectral_r colormap)
+    estimate_depth(bgr)  → H*W float32 depth (metres or relative)
+    get_depth_map(bgr)   → H*W uint8  (grayscale for display)
+    get_color_map(bgr)   → H*W*3 uint8 (Spectral_r colormap)
 
 Example
 ~~~~~~~
@@ -40,7 +40,7 @@ from torch.cuda.amp import autocast
 from depth_anything_v2.dpt import DepthAnythingV2
 
 __all__ = ["DepthController"]
-PATCH = 14  # DINOv2 ViT‑/14 patch size
+PATCH = 14  # DINOv2 ViT -/14 patch size
 
 
 class DepthController:
@@ -168,10 +168,10 @@ class DepthController:
         """Return depth map as float32.
 
         * Metric model: tries `.infer_image` wrapper (handles its own
-          pre‑processing); falls back to tensor path if unavailable.
+          pre -processing); falls back to tensor path if unavailable.
         * Relative model: always uses tensor path.
         """
-        # ---------- metric fast path using model's built‑in helper ----------
+        # ---------- metric fast path using model's built -in helper ----------
         if self.metric_model:
             from transformers import (AutoImageProcessor,
                                       AutoModelForDepthEstimation)
@@ -203,7 +203,7 @@ class DepthController:
     def get_depth_map(self, bgr: np.ndarray) -> np.ndarray:
         d = self.estimate_depth(bgr)
         if self.metric_model:
-            # Adaptive normalisation: 2–98 percentile, then stretch to 0‑255
+            # Adaptive normalisation: 2–98  percentile, then stretch to 0 -255
             valid = d > 0
             if np.any(valid):
                 vmin, vmax = np.percentile(d[valid], (2, 98))

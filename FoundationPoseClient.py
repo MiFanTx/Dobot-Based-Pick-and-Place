@@ -141,7 +141,7 @@ if __name__ == "__main__":
     if info:
         print(f"Model info: {info}")
     
-    # Load a test image (you would replace this with actual image)
+    # Load a test image
     # rgb = cv2.imread("test_image.jpg")
     # R, t = client.estimate_pose(rgb)
     # if R is not None:

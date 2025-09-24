@@ -6,10 +6,10 @@ import pyrealsense2 as rs
 from DepthController import DepthController
 from FoundationPoseClient import FoundationPoseClient
 
-
 # ---------------------------------------------------------------------------
 # Display utilities
 # ---------------------------------------------------------------------------
+
 def resize_for_display(img, scale=1.0, inter=cv2.INTER_AREA):
     """Return a scaled copy of img (BGR or gray)."""
     if img is None or scale == 1.0:
@@ -17,12 +17,10 @@ def resize_for_display(img, scale=1.0, inter=cv2.INTER_AREA):
     h, w = img.shape[:2]
     return cv2.resize(img, (int(w*scale), int(h*scale)), interpolation=inter)
 
-
 def _to_bgr(img):
     if img is None:
         return None
     return img if img.ndim == 3 else cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-
 
 def make_dashboard(tl=None, tr=None, bl=None, br=None, overall_scale=1.0, bgcolor=(0, 0, 0)):
     """
@@ -54,6 +52,9 @@ def make_dashboard(tl=None, tr=None, bl=None, br=None, overall_scale=1.0, bgcolo
         dash = resize_for_display(dash, overall_scale)
     return dash
 
+# ------------------------------------------------------------------
+# Camera Controller
+# ------------------------------------------------------------------
 
 class CameraController:
     """
@@ -63,6 +64,7 @@ class CameraController:
                  squares_x: int = 7,
                  squares_y: int = 5,
                  square_length: float = 0.028,    # m
+                #  square_length: float = 0.009,  # m
                  camera_resolution=(1280, 720),
                  framerate: int = 30,
                  marker_length: float = 0.014     # m
@@ -107,11 +109,11 @@ class CameraController:
                                            checkpoint_dir='checkpoints',
                                            grayscale=False)
 
-        self.fp = FoundationPoseClient()
-        try:
-            self.fp_client = FoundationPoseClient()
-        except Exception as e:
-            print(f"[FP]        FoundationPose not available: {e}")
+        # self.fp = FoundationPoseClient()
+        # try:
+        #     self.fp_client = FoundationPoseClient()
+        # except Exception as e:
+        #     print(f"[FP]        FoundationPose not available: {e}")
 
         # ArUco dictionary & params
         self.aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
@@ -146,23 +148,24 @@ class CameraController:
         
         # Workspace detection HSV ranges (default blue workspace)
         # Adjust these values based on your workspace color
-        self.workspace_hsv_lower = np.array([150, 100, 100])  # Lower HSV bound
+        self.workspace_hsv_lower = np.array([100, 50, 50])    # Lower HSV bound
         self.workspace_hsv_upper = np.array([180, 255, 255])  # Upper HSV bound
         
         # Depth-Anything V2 integration
         try:
             self.depth_model = DepthController()
-            print("[DEPTH]    Depth-Anything V2 initialized")
+            print("[DEPTH]      Depth-Anything V2 initialized")
         except Exception as e:
-            print(f"[DEPTH]    Failed to initialize Depth-Anything V2: {e}")
+            print(f"[DEPTH]      Failed to initialize Depth-Anything V2: {e}")
             self.depth_model = None
         
-        print("[CAMERA]    CameraController fully initialized")
+        print("[CAMERA]     CameraController fully initialized")
 
 
     # -----------------------------------------------------------------------
     # Calibration
     # -----------------------------------------------------------------------
+
     def _calibration(self):
         win = "Board Calibration — press 'c' when aligned"
         cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
@@ -210,8 +213,7 @@ class CameraController:
 
         # finds the center of center box of the chessboard
         pts = corners.reshape(-1, 2)
-        u, v = np.mean(np.append(pts[8:10], pts[14:16], axis=0), axis=0).astype(int)
-
+        u, v = np.mean(np.append(pts[8:10], pts[14:16], axis=0), axis=0).astype(int) # center of the middle square
         R, _   = cv2.Rodrigues(rvec)
         self.R = R
         self.Rt= R.T
@@ -235,10 +237,9 @@ class CameraController:
         print(f"[CALIB]      Model center    : {origin}")
         print(f"[CALIB]      Observed center : {Xb_raw}")
         print(f"[CALIB]      Computed offset : {offset}")
-        print("-----------------------------------Calibration Done--------------------------------")
+        print("-----------------------------------Calibration Done-----------------------------")
 
         return rvec, tvec, offset
-
 
     def wait_for_start(self):
         win = "Ready? Press 's' to start"
@@ -255,7 +256,7 @@ class CameraController:
                 break
         cv2.destroyWindow(win)
         print("[READY]      Program Started")
-        print("-----------------------------------Program Started---------------------------------")
+        print("-----------------------------------Program Started------------------------------")
 
 
     def get_frame_color(self):
@@ -357,187 +358,152 @@ class CameraController:
 
         return center_px, [x_mm, y_mm, z_mm, yaw_deg], dbg
 
-
     def detect_dual_markers(self, img, id_a=0, id_b=1):
         """
-        Improved dual ArUco detection for side-by-side markers.
-        
-        Features:
-        - Two markers placed side by side
-        - Combined rectangular bounding box
-        - Longer side of rectangle = orientation direction
-        - Center of rectangle = pickup point
-        
-        Args:
-            img: BGR image
-            id_a: First marker ID (default 0)
-            id_b: Second marker ID (default 1)
-            
+        Dual ArUco detection using two side-by-side markers.
+        Orientation returned is the LONG side (A->B), normalized to [-90°, +90°].
+
         Returns:
-            center_px: Center of combined rectangular bounding box (tuple)
-            pose_data: [x_mm, y_mm, z_mm, yaw_deg] in robot frame
-            dbg: Debug image with visualization
+            center_px: (u,v) center of the combined pack in pixels
+            pose_data: [x_mm, y_mm, z_mm, yaw_deg_long] in ROBOT frame
+            dbg: debug image
         """
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        
-        # Detect all markers
+
+        # Detect markers
         if self._aruco_detector is not None:
             corners, ids, _ = self._aruco_detector.detectMarkers(gray)
         else:
-            corners, ids, _ = cv2.aruco.detectMarkers(
-                gray, self.aruco_dict, parameters=self.aruco_params)
-        
+            corners, ids, _ = cv2.aruco.detectMarkers(gray, self.aruco_dict, parameters=self.aruco_params)
+
         dbg = img.copy()
-        
+
         if ids is None or len(ids) < 2:
             cv2.putText(dbg, f"Need both markers {id_a} & {id_b}", (10, 30),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
             return None, None, dbg
-        
-        # Find both markers
+
+
         ids_flat = ids.ravel()
         idx_a = np.where(ids_flat == id_a)[0]
         idx_b = np.where(ids_flat == id_b)[0]
-        
         if len(idx_a) == 0 or len(idx_b) == 0:
             cv2.aruco.drawDetectedMarkers(dbg, corners, ids)
             missing = []
-            if len(idx_a) == 0:
-                missing.append(str(id_a))
-            if len(idx_b) == 0:
-                missing.append(str(id_b))
+            if len(idx_a) == 0: missing.append(str(id_a))
+            if len(idx_b) == 0: missing.append(str(id_b))
             cv2.putText(dbg, f"Missing marker(s): {', '.join(missing)}", (10, 30),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
             return None, None, dbg
-        
-        # Get marker corners
+
+        # Extract corner sets and centers
         corners_a = np.array(corners[idx_a[0]], dtype=np.float32).reshape(-1, 2)
         corners_b = np.array(corners[idx_b[0]], dtype=np.float32).reshape(-1, 2)
-        
-        # Draw detected markers
         cv2.aruco.drawDetectedMarkers(dbg, corners, ids)
-        
-        # Calculate individual marker centers
-        center_a = np.mean(corners_a, axis=0)
-        center_b = np.mean(corners_b, axis=0)
-        
-        # Create combined bounding box from all corner points
+
+        center_a = corners_a.mean(axis=0)
+        center_b = corners_b.mean(axis=0)
+
+        # Combined axis-aligned box (for visuals + pickup center)
         all_corners = np.vstack([corners_a, corners_b])
-        
-        # Get bounding rectangle
         x_min, y_min = np.min(all_corners, axis=0)
         x_max, y_max = np.max(all_corners, axis=0)
-        
-        # Rectangle dimensions
-        rect_width = x_max - x_min
-        rect_height = y_max - y_min
-        
-        # Center of combined rectangle (THIS IS THE PICKUP POINT)
-        rect_center_x = (x_min + x_max) / 2
-        rect_center_y = (y_min + y_max) / 2
+        rect_center_x = 0.5 * (x_min + x_max)
+        rect_center_y = 0.5 * (y_min + y_max)
         center_px = (int(rect_center_x), int(rect_center_y))
-        
-        # Determine orientation based on longer side
-        if rect_width > rect_height:
-            # Horizontal orientation - use horizontal vector
-            if center_a[0] < center_b[0]:  # A is left, B is right
-                orientation_vector = center_b - center_a
-                orientation_start = center_a
-                orientation_end = center_b
-            else:  # B is left, A is right
-                orientation_vector = center_a - center_b
-                orientation_start = center_b
-                orientation_end = center_a
-        else:
-            # Vertical orientation - use vertical vector
-            if center_a[1] < center_b[1]:  # A is top, B is bottom
-                orientation_vector = center_b - center_a
-                orientation_start = center_a
-                orientation_end = center_b
-            else:  # B is top, A is bottom
-                orientation_vector = center_a - center_b
-                orientation_start = center_b
-                orientation_end = center_a
-        
-        # Calculate yaw angle from orientation vector
-        yaw_rad = np.arctan2(orientation_vector[1], orientation_vector[0])
-        yaw_deg = np.degrees(yaw_rad)
-        
-        # Draw visualization
-        # 1. Combined bounding rectangle (GREEN)
+
+        # -------- LONG-SIDE ORIENTATION (A -> B) ----------
+        v_long_img = center_b - center_a  # [dx, dy] in pixels (image coords)
+        # Visuals
         cv2.rectangle(dbg, (int(x_min), int(y_min)), (int(x_max), int(y_max)), (0, 255, 0), 3)
-        
-        # 2. Center point (GREEN CIRCLE)
-        cv2.circle(dbg, center_px, 8, (0, 255, 0), -1)
-        cv2.putText(dbg, "PICKUP", (center_px[0] + 10, center_px[1]), 
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-        
-        # 3. Orientation arrow (BLUE ARROW along longer side)
-        arrow_start = (int(orientation_start[0]), int(orientation_start[1]))
-        arrow_end = (int(orientation_end[0]), int(orientation_end[1]))
-        cv2.arrowedLine(dbg, arrow_start, arrow_end, (255, 0, 0), 4, tipLength=0.3)
-        
-        # 4. Individual marker centers (YELLOW CIRCLES)
         cv2.circle(dbg, (int(center_a[0]), int(center_a[1])), 5, (0, 255, 255), -1)
         cv2.circle(dbg, (int(center_b[0]), int(center_b[1])), 5, (0, 255, 255), -1)
-        cv2.putText(dbg, f"A({id_a})", (int(center_a[0]) - 20, int(center_a[1]) - 10), 
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 2)
-        cv2.putText(dbg, f"B({id_b})", (int(center_b[0]) - 20, int(center_b[1]) - 10), 
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 2)
-        
-        # 5. Rectangle dimensions and orientation info
-        cv2.putText(dbg, f"Rect: {rect_width:.0f}x{rect_height:.0f}px", (10, 60),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-        cv2.putText(dbg, f"Orientation: {yaw_deg:.1f}°", (10, 90),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-        cv2.putText(dbg, f"Longer side: {'Width' if rect_width > rect_height else 'Height'}", (10, 120),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-        
-        # Convert to 3D coordinates using the center point
+        cv2.putText(dbg, f"A({id_a})", (int(center_a[0]) - 20, int(center_a[1]) - 10),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 2)
+        cv2.putText(dbg, f"B({id_b})", (int(center_b[0]) - 20, int(center_b[1]) - 10),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 2)
+        cv2.circle(dbg, center_px, 8, (0, 255, 0), -1)
+        cv2.putText(dbg, "PICKUP", (center_px[0] + 10, center_px[1]),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+
+        # Draw the long-side arrow in the image plane for UI
+        a_pt = (int(rect_center_x - 0.5 * v_long_img[0]), int(rect_center_y - 0.5 * v_long_img[1]))
+        b_pt = (int(rect_center_x + 0.5 * v_long_img[0]), int(rect_center_y + 0.5 * v_long_img[1]))
+        cv2.arrowedLine(dbg, a_pt, b_pt, (255, 0, 0), 4, tipLength=0.3)
+
+        # Pose & orientation in ROBOT frame
         try:
-            # Use the center of the combined rectangle for 3D pose estimation
-            # Estimate depth using average of both markers
             L = self.marker_length
-            objp_a = np.array([[-L/2, L/2, 0], [L/2, L/2, 0], [L/2, -L/2, 0], [-L/2, -L/2, 0]], dtype=np.float32)
-            objp_b = objp_a.copy()
-            
-            ok_a, rvec_a, tvec_a = cv2.solvePnP(objp_a, corners_a, self.K, self.D)
-            ok_b, rvec_b, tvec_b = cv2.solvePnP(objp_b, corners_b, self.K, self.D)
-            
+            objp = np.array([[-L/2,  L/2, 0],
+                            [ L/2,  L/2, 0],
+                            [ L/2, -L/2, 0],
+                            [-L/2, -L/2, 0]], dtype=np.float32)
+
+            ok_a, rvec_a, tvec_a = cv2.solvePnP(objp, corners_a, self.K, self.D)
+            ok_b, rvec_b, tvec_b = cv2.solvePnP(objp, corners_b, self.K, self.D)
+
             if ok_a and ok_b:
-                # Average the 3D positions
+                # Positions in camera frame
                 pos_a_cam = tvec_a.reshape(3)
                 pos_b_cam = tvec_b.reshape(3)
-                avg_pos_cam = (pos_a_cam + pos_b_cam) / 2
-                
-                # Convert to robot coordinates
-                pos_robot_m = self._cam_to_robot(avg_pos_cam)
-                x_mm, y_mm, z_mm = (pos_robot_m * 1000.0).tolist()
-                
-                # Use the calculated yaw from the rectangle orientation
-                coordinate = [x_mm, y_mm, z_mm, yaw_deg]
-                
-                # Draw 3D coordinate info
-                cv2.putText(dbg, f"3D: ({x_mm:.0f}, {y_mm:.0f}, {z_mm:.0f})", (10, 150),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-            else:
-                # Fallback to 2D estimation
-                x_mm = (rect_center_x - self.K[0, 2]) * 0.5  # Rough conversion
-                y_mm = (rect_center_y - self.K[1, 2]) * 0.5
-                z_mm = 100.0  # Default height
-                coordinate = [x_mm, y_mm, z_mm, yaw_deg]
-                
-                cv2.putText(dbg, "Using 2D estimation", (10, 150),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 0), 2)
-        
-        except Exception as e:
-            # Emergency fallback
-            coordinate = [0.0, 0.0, 100.0, yaw_deg]
-            cv2.putText(dbg, f"Estimation error: {str(e)[:30]}", (10, 150),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
-        
-        return center_px, coordinate, dbg
+                avg_pos_cam = 0.5 * (pos_a_cam + pos_b_cam)
 
+                # Transform to robot frame
+                pos_a_robot = self._cam_to_robot(pos_a_cam)
+                pos_b_robot = self._cam_to_robot(pos_b_cam)
+                avg_pos_robot = self._cam_to_robot(avg_pos_cam)
+
+                # Long axis in ROBOT XY
+                v_long_robot = np.asarray(pos_b_robot) - np.asarray(pos_a_robot)
+                v_xy = np.array([v_long_robot[0], v_long_robot[1]], dtype=float)
+
+                if np.linalg.norm(v_xy) < 1e-6:
+                    # Degenerate: fall back to image-plane vector
+                    yaw_long = np.degrees(np.arctan2(v_long_img[1], v_long_img[0]))
+                else:
+                    yaw_long = np.degrees(np.arctan2(v_xy[1], v_xy[0]))
+
+                # Normalize to [-90, +90] (directionless w.r.t. 180°)
+                yaw_long = ((yaw_long + 90.0) % 180.0) - 90.0
+
+                x_mm, y_mm, z_mm = (np.asarray(avg_pos_robot) * 1000.0).tolist()
+                coordinate = [x_mm, y_mm, z_mm, float(yaw_long)]
+
+                cv2.putText(dbg, f"3D: ({x_mm:.0f}, {y_mm:.0f}, {z_mm:.0f})", (10, 150),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+                cv2.putText(dbg, f"Orientation: {yaw_long:.1f}°", (10, 180),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+            else:
+                # 2D fallback (image-plane)
+                yaw_img = np.degrees(np.arctan2(v_long_img[1], v_long_img[0]))
+                yaw_img = ((yaw_img + 90.0) % 180.0) - 90.0
+
+                # Coarse XYZ (replace if you have a depth estimate)
+                x_mm = (rect_center_x - self.K[0, 2]) * 0.5
+                y_mm = (rect_center_y - self.K[1, 2]) * 0.5
+                z_mm = 100.0
+                coordinate = [x_mm, y_mm, z_mm, float(yaw_img)]
+
+                cv2.putText(dbg, "Using 2D estimation", (10, 150),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 0), 2)
+                cv2.putText(dbg, f"Long-side yaw (image): {yaw_img:.1f}°  [-90..90]", (10, 180),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 0), 2)
+
+        except Exception as e:
+            # Last-resort fallback
+            yaw_img = np.degrees(np.arctan2(v_long_img[1], v_long_img[0]))
+            yaw_img = ((yaw_img + 90.0) % 180.0) - 90.0
+            coordinate = [0.0, 0.0, 100.0, float(yaw_img)]
+            cv2.putText(dbg, f"Estimation error: {str(e)[:40]}", (10, 150),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
+
+        # HUD
+        rect_w = x_max - x_min
+        rect_h = y_max - y_min
+        cv2.putText(dbg, f"Rect: {rect_w:.0f}x{rect_h:.0f}px  (long-side yaw shown)", (10, 120),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+
+        return center_px, coordinate, dbg
 
 
     def _get_depth_at_pixel(self, img, pixel_coords):
@@ -771,12 +737,12 @@ class CameraController:
                 center_px, coordinate_3d, marker_debug = self.detect_dual_markers(
                     frame, marker_id_a, marker_id_b)
                 
-                if center_px is None:
-                    # Fallback to single marker
-                    if self.debug:
-                        print("[DETECTION] Dual marker failed, trying single marker")
-                    center_px, coordinate_3d, marker_debug = self.detect_single_marker(
-                        frame, marker_id_a)
+                # if center_px is None:
+                #     # Fallback to single marker
+                #     if self.debug:
+                #         print("[DETECTION] Dual marker failed, trying single marker")
+                #     center_px, coordinate_3d, marker_debug = self.detect_single_marker(
+                #         frame, marker_id_a)
             else:
                 # Single marker detection only
                 center_px, coordinate_3d, marker_debug = self.detect_single_marker(
@@ -831,10 +797,10 @@ class CameraController:
         
         # Final result
         if center_px is not None and coordinate_3d is not None:
-            cv2.putText(debug_frame, f"Object: ({coordinate_3d[0]:.1f}, {coordinate_3d[1]:.1f}, {coordinate_3d[2]:.1f})", 
+            cv2.putText(debug_frame, f"Object: ({coordinate_3d[0]:.1f}, {coordinate_3d[1]:.1f}, {coordinate_3d[2]:.1f}, {coordinate_3d[3]:.1f})", 
                     (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
         else:
-            cv2.putText(debug_frame, "No object detected", 
+            cv2.putText(debug_frame, "No valid object", 
                     (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
         
         return center_px, coordinate_3d, debug_frame
@@ -874,7 +840,7 @@ class CameraController:
         tx, ty, tz = self.offset
         x =  p_board[0] + tx
         y = -p_board[1] + ty
-        z = -p_board[2] + tz            # Potentiall need fix, remove z infrom p
+        z = -p_board[2] + tz
         return np.array([x, y, z], dtype=np.float64)
 
     def _cam_to_robot(self, p_cam: np.ndarray) -> np.ndarray:

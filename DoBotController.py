@@ -6,13 +6,11 @@ import os
 import sys
 import threading
 import time
-from ctypes import byref, cdll
+from ctypes import cdll
 
 import numpy as np
 
 import DobotDllType as dType
-
-# sys.path.insert(1,'./DLL')
 
 
 class DoBotController:
@@ -28,9 +26,7 @@ class DoBotController:
         # self.last_idx = 0
         self.stop_event = threading.Event()
         self._emergency_thread = None
-        self._yaw_limit  = 150        # physical joint limit (‑150 … +150)
-        self._grip_off   = 25         # natural offset of gripper claws
-        self._flip_tol   = 15         # deg – how much “wiggle room” we accept
+        self._lift_height = 30
 
 
         # Connect and configure dobot
@@ -66,7 +62,7 @@ class DoBotController:
                 dType.SetWAITCmd(self.api, waitTime=2.0, isQueued=0)  # 2 s delay
 
                 self.connected = True
-                print("-----------------------------------Robot Ready-------------------------------------")
+                print("-----------------------------------Robot Ready----------------------------------")
                 return self.connected
 
             else:
@@ -116,29 +112,29 @@ class DoBotController:
 
     def gripperOpen(self):
         dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = False, isQueued = 1)
-        dType.SetWAITCmd(self.api, waitTime=1, isQueued=0)  # 2 s delay
+        dType.SetWAITCmd(self.api, waitTime=1, isQueued=0)  # 1s delay
         state = dType.GetEndEffectorGripper(self.api)[0]
-        print(f"[GRIPPER]    Open {'✔' if state==0 else '✘'}")
+        print(f"[GRIPPER]    Open {'successful' if state==0 else 'fail'}")
 
     def gripperClose(self):
         dType.SetEndEffectorGripperEx(self.api, enableCtrl = True, on = True, isQueued = 1)
-        dType.SetWAITCmd(self.api, waitTime=1, isQueued=0)  # 2 s delay
+        dType.SetWAITCmd(self.api, waitTime=1, isQueued=0)  # 1s delay
         state = dType.GetEndEffectorGripper(self.api)[0]
-        print(f"[GRIPPER]    Close {'✔' if state==1 else '✘'}")
+        print(f"[GRIPPER]    Close {'successful' if state==1 else 'fail'}")
 
 
     def gripperOff(self):
         dType.SetEndEffectorGripperEx(self.api, enableCtrl = False, on = False, isQueued = 1)
-        dType.SetWAITCmd(self.api, waitTime=1, isQueued=0)  # 2 s delay
+        dType.SetWAITCmd(self.api, waitTime=1, isQueued=0)  # 1s delay
         state = dType.GetEndEffectorGripper(self.api)[0]
-        print(f"[GRIPPER]    Off   {'✔' if state==0 else '✘'}")
+        print(f"[GRIPPER]    Off   {'successful' if state==0 else 'fail'}")
 
     # Jump move based on x, y, z and r
     def moveJump(self, x, y, z, r):
         # dType.SetPTPCmdEx(self.api, dType.PTPMode.PTPJUMPXYZMode, x, y, z, r, isQueued = 1)
-        self.moveLinear(x, y, z + 30, r)
+        self.moveLinear(x, y, z + self._lift_height, r)
         self.moveLinear(x, y, z, r)
-        self.moveLinear(x, y, z + 30, r)
+        self.moveLinear(x, y, z + self._lift_height, r)
 
 
     # Linear move based on x, y, z and r
@@ -147,6 +143,8 @@ class DoBotController:
 
     def pickAndPlace(self, objectX, objectY, objectZ, objectR,
                            targetX, targetY, targetZ, targetR):
+        objectY -= 12
+        objectX -= 5
         # 1) Clear any stale state/alarms
         dType.SetQueuedCmdClear(self.api)
         self.clear_and_check_alarms()
@@ -164,17 +162,17 @@ class DoBotController:
 
             self.gripperOpen()
 
-            self.moveLinear(objectX, objectY, objectZ + 30, oR)
+            self.moveLinear(objectX, objectY, objectZ + self._lift_height, oR)
             self.moveLinear(objectX, objectY, objectZ, oR)
             self.get_current_pose()
             self.gripperClose()
-            self.moveLinear(objectX, objectY, objectZ + 30, oR)
+            self.moveLinear(objectX, objectY, objectZ + self._lift_height, oR)
 
-            self.moveLinear(targetX, targetY, targetZ + 30, tR)
+            self.moveLinear(targetX, targetY, targetZ + self._lift_height, tR)
             self.moveLinear(targetX, targetY, targetZ, tR)
             self.get_current_pose()
             self.gripperOpen()
-            self.moveLinear(targetX, targetY, targetZ + 30, tR)
+            self.moveLinear(targetX, targetY, targetZ + self._lift_height, tR)
 
             self.clear_and_check_alarms()
 
@@ -185,21 +183,7 @@ class DoBotController:
         return True
 
     def select_gripper_angle(self, yaw_cam_deg, limit=None, offset=None, flip_tolerance=None):
-        limit   = self._yaw_limit if limit  is None else limit
-        offset  = self._grip_off  if offset is None else offset
-        flip_tolerance = self._flip_tol if flip_tolerance is None else flip_tolerance
-
-        yaw0 = (yaw_cam_deg + 180.0) % 360.0 - 180.0
-        opts = [yaw0, yaw0 - 180.0 if yaw0 > 0 else yaw0 + 180.0]
-        for raw in opts:
-            cmd = raw + offset
-            if -limit <= cmd <= limit:
-                return float(cmd)
-        best = min(opts, key=lambda r: abs((r + offset) - np.clip(r + offset, -limit, limit)))
-        gap  = abs((best + offset) - np.clip(best + offset, -limit, limit))
-        if gap <= flip_tolerance:
-            return float(np.clip(best + offset, -limit, limit))
-        raise ValueError(f"Yaw {yaw_cam_deg:.1f}° cannot be reached within ±{limit}° (offset {offset}°).")
+        return yaw_cam_deg
 
 
     # Emergency STOP 
